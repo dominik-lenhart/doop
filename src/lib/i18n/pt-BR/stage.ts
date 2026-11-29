@@ -124,6 +124,8 @@ export const stage: Catalog['stage'] = {
   noComments:
     'Ainda não há comentários nesta página. Use a ferramenta de comentário ou clique com o botão direito em um elemento para deixar um.',
   commentFilter: 'Filtro de comentários',
+  showPins: 'Mostrar comentários no canvas',
+  hidePins: 'Ocultar comentários no canvas',
   filterOpen: 'Abertos',
   filterResolved: 'Resolvidos',
   noOpenThreads: 'Nenhuma conversa aberta nesta página.',

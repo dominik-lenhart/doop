@@ -124,6 +124,8 @@ export const stage = {
   reply: 'Reply',
   noComments: 'No comments on this page yet. Use the comment tool or right-click an element to leave one.',
   commentFilter: 'Comment filter',
+  showPins: 'Show comments on the canvas',
+  hidePins: 'Hide comments on the canvas',
   filterOpen: 'Open',
   filterResolved: 'Resolved',
   noOpenThreads: 'No open threads on this page.',

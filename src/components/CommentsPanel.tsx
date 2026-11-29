@@ -11,7 +11,8 @@ import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { PanelBody } from './ui/panel'
-import { CheckIcon, LinkIcon } from './ui/icons'
+import { CheckIcon, EyeClosedIcon, EyeIcon, LinkIcon } from './ui/icons'
+import { IconButton } from './ui/icon-button'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu'
 import { MentionText, useMentionPicker } from './MentionPicker'
 import { copyCommentLink } from '../lib/commentLink'
@@ -47,14 +48,17 @@ export function CommentsPanel() {
 
   return (
     <PanelBody className="pb-2">
-      {/* the same quiet segmented switch as the panel's own tabs */}
-      <div role="group" aria-label={t('stage.commentFilter')} className="flex gap-0.5 px-3 pt-2 pb-1">
-        <FilterTab active={filter === 'open'} count={counts.open} onClick={() => setFilter('open')}>
-          {t('stage.filterOpen')}
-        </FilterTab>
-        <FilterTab active={filter === 'resolved'} count={counts.resolved} onClick={() => setFilter('resolved')}>
-          {t('stage.filterResolved')}
-        </FilterTab>
+      <div className="flex items-center gap-0.5 px-3 pt-2 pb-1">
+        {/* the same quiet segmented switch as the panel's own tabs */}
+        <div role="group" aria-label={t('stage.commentFilter')} className="flex gap-0.5">
+          <FilterTab active={filter === 'open'} count={counts.open} onClick={() => setFilter('open')}>
+            {t('stage.filterOpen')}
+          </FilterTab>
+          <FilterTab active={filter === 'resolved'} count={counts.resolved} onClick={() => setFilter('resolved')}>
+            {t('stage.filterResolved')}
+          </FilterTab>
+        </div>
+        <PinsToggle />
       </div>
       {shown.length === 0 ? (
         <div className={emptyNote}>{t(filter === 'open' ? 'stage.noOpenThreads' : 'stage.noResolvedThreads')}</div>
@@ -89,6 +93,27 @@ function FilterTab({
       {children}
       <span className={cn('text-[11px] tabular-nums', active ? 'text-ink-soft' : 'text-ink-faint')}>{count}</span>
     </button>
+  )
+}
+
+/* Pins can cover the design under review. The zoom pill's menu and ⇧C switch
+   them too, but this panel is where people work with comments, so the switch
+   sits here where they look for it. */
+function PinsToggle() {
+  const shown = useStore((s) => s.viewOptions.comments)
+  const toggleViewOption = useStore((s) => s.toggleViewOption)
+  const t = useT()
+  const label = t(shown ? 'stage.hidePins' : 'stage.showPins')
+  return (
+    <IconButton
+      size="sm"
+      className="ml-auto"
+      aria-label={label}
+      title={`${label} (⇧C)`}
+      onClick={() => toggleViewOption('comments')}
+    >
+      {shown ? <EyeIcon size="rail" /> : <EyeClosedIcon size="rail" />}
+    </IconButton>
   )
 }
 
