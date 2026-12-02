@@ -1972,7 +1972,9 @@ export const FrameView = memo(function FrameView({
 
   const cropRequest = useStore((s) => (s.cropRequest?.frameId === frame.id ? s.cropRequest : null))
   const openImageCropRef = useRef(openImageCrop)
-  openImageCropRef.current = openImageCrop
+  useEffect(() => {
+    openImageCropRef.current = openImageCrop
+  })
   useEffect(() => {
     if (!cropRequest) return
     useStore.getState().clearCropRequest()
