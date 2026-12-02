@@ -7,6 +7,7 @@ import type { Frame } from '../shared/types'
 
 interface CropHarness {
   seed: (frame: Frame) => void
+  remote: (frame: Frame) => void
   select: (selector: string) => void
   selectFrame: () => void
   undo: () => Promise<void>
@@ -337,5 +338,40 @@ describe.skipIf(!findBrowserPath())('image focal point & crop mode', () => {
     await page.mouse.click(40 + h1Rect.x, 40 + h1Rect.y, { count: 2 })
     await frame.waitForFunction(() => document.querySelector('#title')?.getAttribute('contenteditable') === 'true')
     expect(await page.$('[data-crop-editor]')).toBeNull()
+  }, 20_000)
+
+  it('ignores Cmd/Ctrl+0 on focal picker, hides inline !important backgrounds during crop, and closes crop on remote edit', async () => {
+    const html = `<!doctype html><html><head></head><body style="margin:0"><div id="hero" style="width:160px;height:120px;background-image:url('${PHOTO_2X1}') !important;background-size:cover;background-position:25% 75%;background-repeat:no-repeat"></div></body></html>`
+    const frame = await seed(html, { select: '#hero' })
+
+    // Focus focal picker and press Ctrl+0 and Meta+0 -> focal point must NOT reset to 50% 50%
+    await page.waitForSelector('[aria-label="Image fill"]')
+    await page.click('[aria-label="Image fill"]')
+    await page.waitForSelector('[data-focal-point-picker]')
+    await page.focus('[data-focal-point-picker]')
+    await page.keyboard.down('Control')
+    await page.keyboard.press('0')
+    await page.keyboard.up('Control')
+    await page.keyboard.down('Meta')
+    await page.keyboard.press('0')
+    await page.keyboard.up('Meta')
+    expect(await frame.$eval('#hero', (el) => getComputedStyle(el).backgroundPosition)).toBe('25% 75%')
+
+    // Open crop mode on inline !important background -> live background must be hidden while cropping
+    await page.click('[aria-label="Crop"]')
+    await page.waitForSelector('[data-crop-editor]')
+    await frame.waitForFunction(() => getComputedStyle(document.querySelector('#hero')!).backgroundImage === 'none')
+
+    // Remote change while crop mode is open -> crop editor closes and restores/keeps remote HTML untouched
+    const remoteFrame = {
+      ...saved,
+      html: saved.html.replace('width:160px', 'width:180px'),
+      updatedAt: saved.updatedAt + 1,
+    }
+    await page.evaluate((next) => (window as unknown as CropWindow).elementPanelHarness.remote(next), remoteFrame)
+    await page.waitForSelector('[data-crop-editor]', { hidden: true })
+    await frame.waitForFunction(() =>
+      getComputedStyle(document.querySelector('#hero')!).backgroundImage.startsWith('url('),
+    )
   }, 20_000)
 })

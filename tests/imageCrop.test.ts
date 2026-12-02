@@ -356,6 +356,10 @@ describe('crop mode math & CSS round-trip', () => {
     const readBack = imageShellBox(patch.html!, { width: 300, height: 200 })
     expect(readBack).toMatchObject({ left: 0, top: 0, height: 1, fit: 'cover' })
     expect(readBack?.width).toBeCloseTo(4 / 3, 5)
+
+    // Squished (`object-fit: fill`) standalone image preserves stretched fit when cropped
+    const stretchedPatch = cropToShellPatch(frame, cropped, image, 'fill')
+    expect(imageShellBox(stretchedPatch.html!, { width: 300, height: 200 })).toMatchObject({ fit: 'fill' })
   })
 
   it('zooms crop image around the box center and clamps pan', () => {

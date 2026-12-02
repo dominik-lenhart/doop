@@ -745,13 +745,14 @@ export function cropToShellPatch(
   frame: Pick<Frame, 'x' | 'y' | 'width' | 'height' | 'rotation' | 'html'>,
   box: Rect,
   image: Rect,
+  fit: 'cover' | 'fill' = 'cover',
 ): Partial<Frame> {
   const imgBox: ImageBox = {
     left: (image.x - box.x) / Math.max(1, box.width),
     top: (image.y - box.y) / Math.max(1, box.height),
     width: image.width / Math.max(1, box.width),
     height: image.height / Math.max(1, box.height),
-    fit: 'cover',
+    fit,
     position: '50% 50%',
   }
   const html = imageHtml(frame.html, imgBox)

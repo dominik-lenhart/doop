@@ -331,7 +331,7 @@ function FocalPointPreview({
   }
 
   function onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (disabled || !!busy) return
+    if (disabled || !!busy || event.metaKey || event.ctrlKey || event.altKey) return
     const step = event.shiftKey ? 1 : 5
     if (event.key === 'ArrowLeft') {
       event.preventDefault()

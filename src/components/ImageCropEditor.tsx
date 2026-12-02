@@ -33,6 +33,10 @@ export interface ImageCropSource {
   selector: string
   kind: 'shell' | 'img' | 'background'
   runtimeKind: 'img' | 'background'
+  /** Preserves `object-fit: fill` for squished standalone image shells. */
+  shellFit: 'cover' | 'fill'
+  /** Snapshot of `frame.html` when crop mode opened; a remote/concurrent change aborts saving. */
+  initialHtml: string
   src: string
   rect: Rect
   box: Size
@@ -90,6 +94,7 @@ export async function loadImageCrop(frame: Frame, where: ImageCropQuery): Promis
 
   const shellBox = hit.kind === 'img' ? imageShellBox(frame.html, frame) : null
   const kind: ImageCropSource['kind'] = shellBox ? 'shell' : hit.kind
+  const shellFit: 'cover' | 'fill' = shellBox?.fit === 'fill' ? 'fill' : 'cover'
   const rect: Rect = shellBox ? { x: 0, y: 0, width: frame.width, height: frame.height } : hit.rect
   const box: Size = shellBox ? { width: frame.width, height: frame.height } : hit.box
   const boxInset = shellBox ? { top: 0, right: 0, bottom: 0, left: 0 } : hit.boxInset
@@ -98,7 +103,7 @@ export async function loadImageCrop(frame: Frame, where: ImageCropQuery): Promis
     height: Math.max(1, box.height - boxInset.top - boxInset.bottom),
   }
   const rotation = shellBox ? 0 : hit.rotation
-  const natural =
+  const naturalRaw =
     hit.naturalWidth && hit.naturalHeight
       ? { width: hit.naturalWidth, height: hit.naturalHeight }
       : await loadNaturalSize(hit.src, paintedBox)
@@ -106,17 +111,21 @@ export async function loadImageCrop(frame: Frame, where: ImageCropQuery): Promis
   const initialImage = initialCropImageRect({
     kind,
     box: paintedBox,
-    natural,
+    natural: naturalRaw,
     size: hit.size,
     repeat: hit.repeat,
     position: hit.position,
     viewBox: hit.viewBox,
     shellBox,
   })
+  // For a squished standalone shell (`object-fit: fill`), preserve its stretched aspect ratio while cropping/zooming.
+  const natural = shellFit === 'fill' ? { width: initialImage.width, height: initialImage.height } : naturalRaw
   return {
     selector: hit.selector,
     kind,
     runtimeKind: hit.kind,
+    shellFit,
+    initialHtml: frame.html,
     src: hit.src,
     rect,
     box,
@@ -130,13 +139,24 @@ export async function loadImageCrop(frame: Frame, where: ImageCropQuery): Promis
   }
 }
 
-async function saveShellCrop(frame: Frame, box: Rect, image: Rect, errorText: string): Promise<void> {
+async function saveShellCrop(
+  frame: Frame,
+  initialHtml: string,
+  box: Rect,
+  image: Rect,
+  fit: 'cover' | 'fill',
+  errorText: string,
+  changedText: string,
+): Promise<void> {
   await queueDrawingSave(async () => {
     const state = useStore.getState()
     const canvas = state.canvas?.id === frame.canvasId ? state.canvas : await api.getCanvas(frame.canvasId)
     const latest = canvas.frames.find((f) => f.id === frame.id)
     if (!latest || latest.locked || latest.hidden) return
-    const patch = cropToShellPatch(latest, box, image)
+    if (latest.html !== initialHtml) {
+      throw new Error(changedText)
+    }
+    const patch = cropToShellPatch(latest, box, image, fit)
     let saved: Frame
     try {
       saved = await api.updateFrame(latest.id, patch, latest.updatedAt)
@@ -225,9 +245,30 @@ export function ImageCropEditor({
     }
     setSaving(true)
     try {
+      const latest = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
+      if (!latest || latest.locked || latest.hidden || latest.html !== initial.initialHtml) {
+        useStore.getState().pushNotice(t('inspector.imageDesignChanged'))
+        return
+      }
       if (initial.kind === 'shell') {
-        await saveShellCrop(frame, boxRef.current, imageRef.current, t('stage.cropSaveFailed'))
+        await saveShellCrop(
+          frame,
+          initial.initialHtml,
+          boxRef.current,
+          imageRef.current,
+          initial.shellFit,
+          t('stage.cropSaveFailed'),
+          t('inspector.imageDesignChanged'),
+        )
       } else {
+        // Restore any temporarily hidden inline background before inspecting/editing styles.
+        await requestFrame(frame.id, 'doop:crop-editing', { selector: null })
+        const live = await requestFrame(frame.id, 'doop:image-crop-target', { selector: initial.selector })
+        const hit = live?.hit
+        if (!hit || hit.kind !== initial.runtimeKind || hit.src !== initial.src) {
+          useStore.getState().pushNotice(t('inspector.imageDesignChanged'))
+          return
+        }
         const patch = cropToStylePatch(
           initial.kind,
           { width: boxRef.current.width, height: boxRef.current.height },
@@ -266,7 +307,8 @@ export function ImageCropEditor({
         state.tool !== 'select' ||
         !current ||
         current.locked ||
-        current.hidden
+        current.hidden ||
+        current.html !== initial.initialHtml
       ) {
         cancelAndClose()
       }
@@ -300,7 +342,7 @@ export function ImageCropEditor({
       window.removeEventListener('pointerdown', onOutsidePointerDown, true)
       window.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [frame.id, frame.canvasId, applyAndClose, cancelAndClose])
+  }, [frame.id, frame.canvasId, initial.initialHtml, applyAndClose, cancelAndClose])
 
   function startDrag(event: ReactPointerEvent, mode: 'pan' | 'image' | 'box', handle?: ResizeHandle) {
     if (

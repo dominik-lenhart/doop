@@ -95,7 +95,7 @@ function morph(html: string): void {
     morphChildren(document.body, doc.body)
     activateScripts()
     syncPathVisibility()
-    syncCropVisibility()
+    syncCropVisibility(true)
   } catch {
     if (doc) document.documentElement.innerHTML = doc.documentElement.innerHTML
   }
