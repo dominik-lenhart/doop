@@ -27,6 +27,7 @@ export const stage: Catalog['stage'] = {
   cropHint: 'Arraste a imagem para mover · arraste as alças para recortar · Enter para aplicar · Esc para cancelar',
   cropReset: 'Redefinir',
   cropCancel: 'Cancelar',
+  cropZoom: 'Zoom do recorte',
   cropImageHandle: 'Redimensionar recorte da imagem',
   cropBoxHandle: 'Ajustar área de recorte',
   cropSaveFailed: 'Não foi possível salvar o recorte. Tente novamente.',

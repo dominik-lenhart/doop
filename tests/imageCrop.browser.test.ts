@@ -265,24 +265,63 @@ describe.skipIf(!findBrowserPath())('image focal point & crop mode', () => {
     await page.waitForSelector('[data-crop-editor]')
     await page.waitForSelector('[data-crop-box-handle="e"]')
 
-    // Drag the east crop bar inward by 50px -> shrinks frame width from 200 to 150
-    const east = await page.$eval('[data-crop-box-handle="e"]', (el) => {
+    // Drag the SE corner crop bracket inward by 50x20 -> shrinks both width and height in one step
+    const corner = await page.$eval('[data-crop-box-handle="se"]', (el) => {
       const r = el.getBoundingClientRect()
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
     })
-    await page.mouse.move(east.x, east.y)
+    await page.mouse.move(corner.x, corner.y)
     await page.mouse.down()
-    await page.mouse.move(east.x - 50, east.y, { steps: 4 })
+    await page.mouse.move(corner.x - 50, corner.y - 20, { steps: 4 })
     await page.mouse.up()
 
     await page.keyboard.press('Enter')
     await page.waitForSelector('[data-crop-editor]', { hidden: true })
     await expect.poll(() => saved.width).toBe(150)
+    expect(saved.height).toBe(80)
     expect(saved.html).toContain('overflow: hidden')
 
-    // One undo step restores the original width & HTML
+    // One undo step restores the original width, height & HTML
     await page.evaluate(() => (window as unknown as CropWindow).elementPanelHarness.undo())
     await expect.poll(() => saved.width).toBe(200)
+    expect(saved.height).toBe(100)
+  }, 20_000)
+
+  it('aligns crop box to content-box on padded/bordered <img> and allows clicking bottom-right focal point unobstructed', async () => {
+    const frame = await seed(
+      `<!doctype html><html><head></head><body style="margin:0"><img id="photo" src="${PHOTO_2X1}" style="width:160px;height:120px;box-sizing:border-box;border:6px solid #000;padding:10px;object-fit:cover;display:block"></body></html>`,
+      { select: '#photo' },
+    )
+    await page.waitForSelector('[aria-label="Image fill"]')
+    await page.click('[aria-label="Image fill"]')
+    await page.waitForSelector('[data-focal-point-picker]')
+    await page.waitForFunction(() => {
+      const img = document.querySelector<HTMLImageElement>('[data-focal-point-picker] img')
+      return !!img && img.naturalWidth === 200
+    })
+    // Click near bottom-right corner of the preview — Upload button is below the preview and must not block it
+    const picker = await page.$eval('[data-focal-point-picker]', (el) => {
+      const r = el.getBoundingClientRect()
+      return { left: r.left, top: r.top, width: r.width, height: r.height }
+    })
+    await page.mouse.click(picker.left + picker.width * 0.92, picker.top + picker.height * 0.92)
+    await frame.waitForFunction(() => {
+      const [x, y] = getComputedStyle(document.querySelector('#photo')!)
+        .objectPosition.split(' ')
+        .map((s) => parseFloat(s))
+      return (x ?? 0) >= 85 && (y ?? 0) >= 85
+    })
+
+    // Enter crop mode via Crop button and verify crop box matches the content-box (160 - 32 = 128, 120 - 32 = 88)
+    await page.click('[aria-label="Crop"]')
+    await page.waitForSelector('[data-crop-box]')
+    const cropBox = await page.$eval('[data-crop-box]', (el) => {
+      const r = el.getBoundingClientRect()
+      return { width: Math.round(r.width), height: Math.round(r.height) }
+    })
+    expect(cropBox).toEqual({ width: 128, height: 88 })
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-crop-editor]', { hidden: true })
   }, 20_000)
 
   it('keeps double-clicking text inside a background-image container in text-edit mode', async () => {

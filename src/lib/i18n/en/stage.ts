@@ -28,6 +28,7 @@ export const stage = {
   cropHint: 'Drag image to pan · drag handles to crop · Enter to apply · Esc to cancel',
   cropReset: 'Reset',
   cropCancel: 'Cancel',
+  cropZoom: 'Crop zoom',
   cropImageHandle: 'Resize image crop',
   cropBoxHandle: 'Adjust crop area',
   cropSaveFailed: 'Couldn’t save the crop. Please try again.',

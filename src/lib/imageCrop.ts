@@ -628,6 +628,34 @@ export function resizeCropImage(
   return clampImagePan({ x, y, width, height }, box)
 }
 
+/** Current zoom factor of `image` relative to the minimum cover size of `box` (1 = 100%). */
+export function cropZoomFactor(image: Rect, box: Size, natural: Size): number {
+  const cover = coverImageRect(box, natural)
+  if (cover.width <= 0) return 1
+  return Math.max(1, image.width / cover.width)
+}
+
+/** Scale `image` to `zoomFactor` (relative to cover size) about the center of `box`, clamped to cover `box`. */
+export function zoomCropImage(image: Rect, box: Rect, natural: Size, zoomFactor: number): Rect {
+  const cover = coverImageRect({ width: box.width, height: box.height }, natural)
+  const clampedZoom = clamp(zoomFactor, 1, MAX_CROP_ZOOM)
+  const nextW = cover.width * clampedZoom
+  const nextH = cover.height * clampedZoom
+  const boxCx = box.x + box.width / 2
+  const boxCy = box.y + box.height / 2
+  const fx = image.width > 0 ? (boxCx - image.x) / image.width : 0.5
+  const fy = image.height > 0 ? (boxCy - image.y) / image.height : 0.5
+  return clampImagePan(
+    {
+      x: boxCx - fx * nextW,
+      y: boxCy - fy * nextH,
+      width: nextW,
+      height: nextH,
+    },
+    box,
+  )
+}
+
 /** Move edges/corners of the crop box (standalone image shell) while the picture stays fixed. */
 export function resizeCropBox(
   handle: ResizeHandle,

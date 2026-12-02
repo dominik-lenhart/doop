@@ -15,16 +15,19 @@ import {
   coverImageRect,
   cropToShellPatch,
   cropToStylePatch,
+  cropZoomFactor,
   imageShellBox,
   initialCropImageRect,
   resizeCropBox,
   resizeCropImage,
+  zoomCropImage,
   type Rect,
   type Size,
 } from '../lib/imageCrop'
 import { isTypingTarget } from '../lib/keys'
 import { useStore } from '../lib/store'
 import { Pressable } from './ui/pressable'
+import { NumberField } from './ui/property-field'
 
 export interface ImageCropSource {
   selector: string
@@ -33,6 +36,7 @@ export interface ImageCropSource {
   src: string
   rect: Rect
   box: Size
+  boxInset: { top: number; right: number; bottom: number; left: number }
   rotation: number
   borderRadius: string
   opacity: number
@@ -46,6 +50,8 @@ const GRIP_SIZE = 'calc(8px / var(--zoom, 1))'
 const EDGE_HIT = 'calc(8px / var(--zoom, 1))'
 const CROP_BAR_LONG = 'calc(20px / var(--zoom, 1))'
 const CROP_BAR_THICK = 'calc(4px / var(--zoom, 1))'
+const CROP_CORNER_ARM = 'calc(14px / var(--zoom, 1))'
+const CROP_CORNER_HIT = 'calc(18px / var(--zoom, 1))'
 const HANDLE_CORNER_CLASS =
   'pointer-events-auto absolute touch-none bg-white shadow-[0_0_0_calc(1.5px/var(--zoom,1))_var(--brand)]'
 
@@ -86,15 +92,20 @@ export async function loadImageCrop(frame: Frame, where: ImageCropQuery): Promis
   const kind: ImageCropSource['kind'] = shellBox ? 'shell' : hit.kind
   const rect: Rect = shellBox ? { x: 0, y: 0, width: frame.width, height: frame.height } : hit.rect
   const box: Size = shellBox ? { width: frame.width, height: frame.height } : hit.box
+  const boxInset = shellBox ? { top: 0, right: 0, bottom: 0, left: 0 } : hit.boxInset
+  const paintedBox: Size = {
+    width: Math.max(1, box.width - boxInset.left - boxInset.right),
+    height: Math.max(1, box.height - boxInset.top - boxInset.bottom),
+  }
   const rotation = shellBox ? 0 : hit.rotation
   const natural =
     hit.naturalWidth && hit.naturalHeight
       ? { width: hit.naturalWidth, height: hit.naturalHeight }
-      : await loadNaturalSize(hit.src, box)
-  const initialBox: Rect = { x: 0, y: 0, width: box.width, height: box.height }
+      : await loadNaturalSize(hit.src, paintedBox)
+  const initialBox: Rect = { x: 0, y: 0, width: paintedBox.width, height: paintedBox.height }
   const initialImage = initialCropImageRect({
     kind,
-    box,
+    box: paintedBox,
     natural,
     size: hit.size,
     repeat: hit.repeat,
@@ -109,6 +120,7 @@ export async function loadImageCrop(frame: Frame, where: ImageCropQuery): Promis
     src: hit.src,
     rect,
     box,
+    boxInset,
     rotation,
     borderRadius: hit.borderRadius,
     opacity: hit.opacity,
@@ -375,134 +387,142 @@ export function ImageCropEditor({
     updateCrop(nextBox, nextImage)
   }
 
+  function setZoomPercent(percent: number) {
+    if (saving) return
+    const nextImage = zoomCropImage(imageRef.current, boxRef.current, initial.natural, percent / 100)
+    updateCrop(boxRef.current, nextImage)
+  }
+
+  const zoomPercent = Math.round(
+    cropZoomFactor(imageRect, { width: boxRect.width, height: boxRect.height }, initial.natural) * 100,
+  )
   const place = selectionBox(initial.rect, initial.rotation, initial.box)
 
   return (
     <>
       <div data-crop-editor="" className="pointer-events-none absolute z-[10]" style={place}>
-        {/* Faded full picture visible outside the crop box */}
-        <div
-          data-crop-faded=""
-          className="pointer-events-auto absolute touch-none select-none cursor-grab active:cursor-grabbing"
-          style={{
-            left: imageRect.x,
-            top: imageRect.y,
-            width: imageRect.width,
-            height: imageRect.height,
-          }}
-          onPointerDown={(e) => startDrag(e, 'pan')}
-        >
-          <img
-            src={initial.src}
-            alt=""
-            draggable={false}
-            className="pointer-events-none block size-full max-w-none select-none"
-            style={{ opacity: 0.35 * initial.opacity }}
-          />
-          <div
-            className="pointer-events-none absolute inset-0 shadow-[inset_0_0_0_calc(1px/var(--zoom,1))_var(--brand)]"
-            style={{ opacity: 0.55 }}
-          />
-        </div>
-
-        {/* Clipped active crop box showing the visible portion at full opacity */}
-        <div
-          data-crop-box=""
-          className="pointer-events-auto absolute touch-none select-none overflow-hidden cursor-grab active:cursor-grabbing"
-          style={{
-            left: boxRect.x,
-            top: boxRect.y,
-            width: boxRect.width,
-            height: boxRect.height,
-            borderRadius: initial.borderRadius,
-          }}
-          onPointerDown={(e) => startDrag(e, 'pan')}
-        >
-          <img
-            src={initial.src}
-            alt=""
-            draggable={false}
-            className="pointer-events-none absolute block max-w-none select-none"
-            style={{
-              left: imageRect.x - boxRect.x,
-              top: imageRect.y - boxRect.y,
-              width: imageRect.width,
-              height: imageRect.height,
-              opacity: initial.opacity,
-            }}
-          />
-          {activeDrag && (
-            <div className="pointer-events-none absolute inset-0" data-crop-grid="">
-              <div className="absolute inset-x-0 top-1/3 h-px bg-white/60 shadow-pop" />
-              <div className="absolute inset-x-0 top-2/3 h-px bg-white/60 shadow-pop" />
-              <div className="absolute inset-y-0 left-1/3 w-px bg-white/60 shadow-pop" />
-              <div className="absolute inset-y-0 left-2/3 w-px bg-white/60 shadow-pop" />
-            </div>
-          )}
-        </div>
-
-        {/* Crisp border around the visible crop box */}
-        <div
-          className="pointer-events-none absolute shadow-[inset_0_0_0_calc(1.5px/var(--zoom,1))_var(--brand)]"
-          style={{
-            left: boxRect.x,
-            top: boxRect.y,
-            width: boxRect.width,
-            height: boxRect.height,
-            borderRadius: initial.borderRadius,
-          }}
-        />
-
-        {/* Standalone image shell: edge crop bars to resize the crop box itself */}
-        {initial.kind === 'shell' && (
-          <div
-            className="pointer-events-none absolute"
-            style={{ left: boxRect.x, top: boxRect.y, width: boxRect.width, height: boxRect.height }}
-          >
-            {RESIZE_EDGES.map((handle) => {
-              const horizontal = !movesWidth(handle)
-              const pos = handlePos(handle)
-              return (
-                <div
-                  key={handle}
-                  data-crop-box-handle={handle}
-                  aria-label={t('stage.cropBoxHandle')}
-                  className="pointer-events-auto absolute touch-none rounded-full bg-ink shadow-[0_0_0_calc(1px/var(--zoom,1))_white]"
-                  style={{
-                    left: pos.left,
-                    top: pos.top,
-                    width: horizontal ? CROP_BAR_LONG : CROP_BAR_THICK,
-                    height: horizontal ? CROP_BAR_THICK : CROP_BAR_LONG,
-                    transform: 'translate(-50%, -50%)',
-                    cursor: handleCursor(handle),
-                  }}
-                  onPointerDown={(e) => startDrag(e, 'box', handle)}
-                />
-              )
-            })}
-          </div>
-        )}
-
-        {/* Full-image handles: scale the picture proportionally (zoom in/out) */}
         <div
           className="pointer-events-none absolute"
-          style={{ left: imageRect.x, top: imageRect.y, width: imageRect.width, height: imageRect.height }}
+          style={{
+            left: initial.boxInset.left,
+            top: initial.boxInset.top,
+            width: initial.initialBox.width,
+            height: initial.initialBox.height,
+          }}
         >
-          {initial.kind !== 'shell' &&
-            RESIZE_EDGES.map((handle) => {
-              const horizontal = !movesWidth(handle)
+          {/* Faded full picture visible outside the crop box */}
+          <div
+            data-crop-faded=""
+            className="pointer-events-auto absolute touch-none select-none cursor-grab active:cursor-grabbing"
+            style={{
+              left: imageRect.x,
+              top: imageRect.y,
+              width: imageRect.width,
+              height: imageRect.height,
+            }}
+            onPointerDown={(e) => startDrag(e, 'pan')}
+          >
+            <img
+              src={initial.src}
+              alt=""
+              draggable={false}
+              className="pointer-events-none block size-full max-w-none select-none"
+              style={{ opacity: 0.35 * initial.opacity }}
+            />
+            <div
+              className="pointer-events-none absolute inset-0 shadow-[inset_0_0_0_calc(1px/var(--zoom,1))_var(--brand)]"
+              style={{ opacity: 0.55 }}
+            />
+          </div>
+
+          {/* Clipped active crop box showing the visible portion at full opacity */}
+          <div
+            data-crop-box=""
+            className="pointer-events-auto absolute touch-none select-none overflow-hidden cursor-grab active:cursor-grabbing"
+            style={{
+              left: boxRect.x,
+              top: boxRect.y,
+              width: boxRect.width,
+              height: boxRect.height,
+              borderRadius: initial.borderRadius,
+            }}
+            onPointerDown={(e) => startDrag(e, 'pan')}
+          >
+            <img
+              src={initial.src}
+              alt=""
+              draggable={false}
+              className="pointer-events-none absolute block max-w-none select-none"
+              style={{
+                left: imageRect.x - boxRect.x,
+                top: imageRect.y - boxRect.y,
+                width: imageRect.width,
+                height: imageRect.height,
+                opacity: initial.opacity,
+              }}
+            />
+            {activeDrag && (
+              <div className="pointer-events-none absolute inset-0" data-crop-grid="">
+                <div className="absolute inset-x-0 top-1/3 h-px bg-white/60 shadow-pop" />
+                <div className="absolute inset-x-0 top-2/3 h-px bg-white/60 shadow-pop" />
+                <div className="absolute inset-y-0 left-1/3 w-px bg-white/60 shadow-pop" />
+                <div className="absolute inset-y-0 left-2/3 w-px bg-white/60 shadow-pop" />
+              </div>
+            )}
+          </div>
+
+          {/* Crisp border around the visible crop box */}
+          <div
+            className="pointer-events-none absolute shadow-[inset_0_0_0_calc(1.5px/var(--zoom,1))_var(--brand)]"
+            style={{
+              left: boxRect.x,
+              top: boxRect.y,
+              width: boxRect.width,
+              height: boxRect.height,
+              borderRadius: initial.borderRadius,
+            }}
+          />
+
+          {/* Full-image handles: scale the picture proportionally (zoom in/out) */}
+          <div
+            className="pointer-events-none absolute"
+            style={{ left: imageRect.x, top: imageRect.y, width: imageRect.width, height: imageRect.height }}
+          >
+            {initial.kind !== 'shell' &&
+              RESIZE_EDGES.map((handle) => {
+                const horizontal = !movesWidth(handle)
+                const pos = handlePos(handle)
+                return (
+                  <div
+                    key={handle}
+                    data-crop-image-handle={handle}
+                    aria-label={t('stage.cropImageHandle')}
+                    className="pointer-events-auto absolute touch-none"
+                    style={{
+                      left: pos.left,
+                      top: pos.top,
+                      width: horizontal ? '100%' : EDGE_HIT,
+                      height: horizontal ? EDGE_HIT : '100%',
+                      transform: 'translate(-50%, -50%)',
+                      cursor: handleCursor(handle),
+                    }}
+                    onPointerDown={(e) => startDrag(e, 'image', handle)}
+                  />
+                )
+              })}
+            {RESIZE_CORNERS.map((handle) => {
               const pos = handlePos(handle)
               return (
                 <div
                   key={handle}
                   data-crop-image-handle={handle}
                   aria-label={t('stage.cropImageHandle')}
-                  className="pointer-events-auto absolute touch-none"
+                  className={HANDLE_CORNER_CLASS}
                   style={{
                     left: pos.left,
                     top: pos.top,
-                    width: horizontal ? '100%' : EDGE_HIT,
-                    height: horizontal ? EDGE_HIT : '100%',
+                    width: GRIP_SIZE,
+                    height: GRIP_SIZE,
                     transform: 'translate(-50%, -50%)',
                     cursor: handleCursor(handle),
                   }}
@@ -510,26 +530,82 @@ export function ImageCropEditor({
                 />
               )
             })}
-          {RESIZE_CORNERS.map((handle) => {
-            const pos = handlePos(handle)
-            return (
-              <div
-                key={handle}
-                data-crop-image-handle={handle}
-                aria-label={t('stage.cropImageHandle')}
-                className={HANDLE_CORNER_CLASS}
-                style={{
-                  left: pos.left,
-                  top: pos.top,
-                  width: GRIP_SIZE,
-                  height: GRIP_SIZE,
-                  transform: 'translate(-50%, -50%)',
-                  cursor: handleCursor(handle),
-                }}
-                onPointerDown={(e) => startDrag(e, 'image', handle)}
-              />
-            )
-          })}
+          </div>
+
+          {/* Standalone image shell: 4 edge bars + 4 L-shaped corner brackets to resize the crop box itself */}
+          {initial.kind === 'shell' && (
+            <div
+              className="pointer-events-none absolute"
+              style={{ left: boxRect.x, top: boxRect.y, width: boxRect.width, height: boxRect.height }}
+            >
+              {RESIZE_EDGES.map((handle) => {
+                const horizontal = !movesWidth(handle)
+                const pos = handlePos(handle)
+                return (
+                  <div
+                    key={handle}
+                    data-crop-box-handle={handle}
+                    aria-label={t('stage.cropBoxHandle')}
+                    className="pointer-events-auto absolute touch-none rounded-full bg-ink shadow-[0_0_0_calc(1px/var(--zoom,1))_white]"
+                    style={{
+                      left: pos.left,
+                      top: pos.top,
+                      width: horizontal ? CROP_BAR_LONG : CROP_BAR_THICK,
+                      height: horizontal ? CROP_BAR_THICK : CROP_BAR_LONG,
+                      transform: 'translate(-50%, -50%)',
+                      cursor: handleCursor(handle),
+                    }}
+                    onPointerDown={(e) => startDrag(e, 'box', handle)}
+                  />
+                )
+              })}
+              {RESIZE_CORNERS.map((handle) => {
+                const pos = handlePos(handle)
+                const isWest = handle.includes('w')
+                const isNorth = handle.includes('n')
+                return (
+                  <div
+                    key={handle}
+                    data-crop-box-handle={handle}
+                    aria-label={t('stage.cropBoxHandle')}
+                    className="pointer-events-auto absolute touch-none"
+                    style={{
+                      left: pos.left,
+                      top: pos.top,
+                      width: CROP_CORNER_HIT,
+                      height: CROP_CORNER_HIT,
+                      transform: 'translate(-50%, -50%)',
+                      cursor: handleCursor(handle),
+                    }}
+                    onPointerDown={(e) => startDrag(e, 'box', handle)}
+                  >
+                    <span
+                      className="pointer-events-none absolute rounded-full bg-ink shadow-[0_0_0_calc(1px/var(--zoom,1))_white]"
+                      style={{
+                        left: isWest ? '50%' : undefined,
+                        right: isWest ? undefined : '50%',
+                        top: '50%',
+                        width: CROP_CORNER_ARM,
+                        height: CROP_BAR_THICK,
+                        transform: 'translateY(-50%)',
+                      }}
+                    />
+                    <span
+                      className="pointer-events-none absolute rounded-full bg-ink shadow-[0_0_0_calc(1px/var(--zoom,1))_white]"
+                      style={{
+                        left: '50%',
+                        top: isNorth ? '50%' : undefined,
+                        bottom: isNorth ? undefined : '50%',
+                        width: CROP_BAR_THICK,
+                        height: CROP_CORNER_ARM,
+                        transform: 'translateX(-50%)',
+                      }}
+                    />
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -541,6 +617,17 @@ export function ImageCropEditor({
             onPointerDown={(e) => e.stopPropagation()}
           >
             <span>{saving ? t('stage.saving') : t('stage.cropHint')}</span>
+            <NumberField
+              label={t('stage.cropZoom')}
+              className="w-[74px] flex-none"
+              min={100}
+              max={500}
+              slider={[100, 500]}
+              value={zoomPercent}
+              unit="%"
+              disabled={saving}
+              onCommit={setZoomPercent}
+            />
             <Pressable
               layout="inline"
               focus="ring"

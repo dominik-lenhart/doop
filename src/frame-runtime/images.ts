@@ -3,7 +3,7 @@ import { viewX } from './bleed'
 import { isLocked, styleTarget } from './dom'
 import { px } from './cssValues'
 import { candidate, postEdited } from './edit'
-import { cssPath, designRect, ownRotation, renderedBox } from './geometry'
+import { cssPath, designRect, ownRotation, renderedBox, renderScale } from './geometry'
 import { endStyleEdit, flushStyleSave, styleEdit } from './styles'
 import type { Rect, Size } from './types'
 
@@ -22,6 +22,8 @@ export interface ImageCropTarget {
   viewBox?: string
   rect: Rect
   box: Size
+  /** Inset from the border-box to where the image actually paints (content-box for <img>, background-origin for background). */
+  boxInset: { top: number; right: number; bottom: number; left: number }
   rotation: number
   borderRadius: string
   opacity: number
@@ -103,6 +105,21 @@ export function imageCropTarget(query: ImageCropQuery): ImageCropTarget | null {
   const box = isRoot
     ? { width: rect.width, height: rect.height }
     : (renderedBox(el, rect) ?? { width: rect.width, height: rect.height })
+  const scale = isRoot ? { x: 1, y: 1 } : renderScale(el, rect)
+  const origin = fill.kind === 'img' ? 'content-box' : cs.backgroundOrigin || 'padding-box'
+  const num = (v: string) => parseFloat(v) || 0
+  const includeBorder = !isRoot && origin !== 'border-box'
+  const includePadding = !isRoot && origin === 'content-box'
+  const rawInset = {
+    top: ((includeBorder ? num(cs.borderTopWidth) : 0) + (includePadding ? num(cs.paddingTop) : 0)) * scale.y,
+    right: ((includeBorder ? num(cs.borderRightWidth) : 0) + (includePadding ? num(cs.paddingRight) : 0)) * scale.x,
+    bottom: ((includeBorder ? num(cs.borderBottomWidth) : 0) + (includePadding ? num(cs.paddingBottom) : 0)) * scale.y,
+    left: ((includeBorder ? num(cs.borderLeftWidth) : 0) + (includePadding ? num(cs.paddingLeft) : 0)) * scale.x,
+  }
+  const boxInset =
+    rawInset.left + rawInset.right < box.width - 1 && rawInset.top + rawInset.bottom < box.height - 1
+      ? rawInset
+      : { top: 0, right: 0, bottom: 0, left: 0 }
   const rotation = isRoot ? 0 : ownRotation(el) || 0
   const parsedOpacity = parseFloat(cs.opacity)
   const img = fill.kind === 'img' ? (el as HTMLImageElement) : null
@@ -116,6 +133,7 @@ export function imageCropTarget(query: ImageCropQuery): ImageCropTarget | null {
     ...(fill.viewBox ? { viewBox: fill.viewBox } : {}),
     rect,
     box,
+    boxInset,
     rotation,
     borderRadius: cs.borderRadius || '0px',
     opacity: Number.isFinite(parsedOpacity) ? parsedOpacity : 1,

@@ -8,6 +8,7 @@ import {
   croppedBox,
   cropToShellPatch,
   cropToStylePatch,
+  cropZoomFactor,
   formatFocalPoint,
   imageHtml,
   imageResizeMode,
@@ -24,6 +25,7 @@ import {
   resizeCropImage,
   resizedImage,
   supportsFocalPoint,
+  zoomCropImage,
 } from '../src/lib/imageCrop'
 import { resizeFrameRect } from '../src/lib/frameResize'
 
@@ -354,5 +356,23 @@ describe('crop mode math & CSS round-trip', () => {
     const readBack = imageShellBox(patch.html!, { width: 300, height: 200 })
     expect(readBack).toMatchObject({ left: 0, top: 0, height: 1, fit: 'cover' })
     expect(readBack?.width).toBeCloseTo(4 / 3, 5)
+  })
+
+  it('zooms crop image around the box center and clamps pan', () => {
+    const boxRect = { x: 0, y: 0, ...box }
+    const start = coverImageRect(box, natural, { x: 50, y: 50 })
+    expect(cropZoomFactor(start, box, natural)).toBeCloseTo(1, 4)
+
+    const zoomed = zoomCropImage(start, boxRect, natural, 2)
+    expect(cropZoomFactor(zoomed, box, natural)).toBeCloseTo(2, 4)
+    expect(zoomed.width).toBeCloseTo(1200, 1)
+    expect(zoomed.height).toBeCloseTo(600, 1)
+    // Center of box (200, 150) remains at center of image (0.5, 0.5)
+    expect((200 - zoomed.x) / zoomed.width).toBeCloseTo(0.5, 4)
+    expect((150 - zoomed.y) / zoomed.height).toBeCloseTo(0.5, 4)
+
+    // Zooming below 1 clamps to cover
+    const back = zoomCropImage(zoomed, boxRect, natural, 0.5)
+    expect(cropZoomFactor(back, box, natural)).toBeCloseTo(1, 4)
   })
 })

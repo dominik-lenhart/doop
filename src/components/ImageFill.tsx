@@ -159,6 +159,10 @@ export function ImageFill({
                 onStart: scrub?.onStart,
                 onChange: applyFocal,
                 onEnd: scrub?.onEnd,
+                onCrop: () => {
+                  setOpen(false)
+                  useStore.getState().requestImageCrop(frame.id, selector)
+                },
               }
             : undefined
         }
@@ -184,7 +188,7 @@ export function ImageFill({
             </div>
           </PropertyRow>
         )}
-        {image.src && !locked && (
+        {image.src && !locked && !canSetFocal && (
           <Button
             variant="bare"
             className="mt-2 h-7 w-full justify-center gap-1.5 rounded-row bg-sub text-label font-normal text-ink hover:bg-paper-deep"
@@ -208,6 +212,7 @@ interface FocalPointControl {
   onStart?: () => void
   onChange: (point: FocalPoint) => void
   onEnd?: (cancel: boolean) => void
+  onCrop?: () => void
 }
 
 const CHECKERBOARD_STYLE = {
@@ -351,56 +356,70 @@ function FocalPointPreview({
     : { left: `${point.x}%`, top: `${point.y}%` }
 
   return (
-    <div
-      ref={boxRef}
-      data-focal-point-picker=""
-      tabIndex={disabled ? -1 : 0}
-      aria-label={t('inspector.focalPoint')}
-      title={t('inspector.focalPointHint')}
-      className="relative flex h-44 w-full cursor-crosshair touch-none select-none overflow-hidden rounded-control bg-sub focus-visible:outline-2 focus-visible:outline-brand"
-      style={CHECKERBOARD_STYLE}
-      onPointerDown={onPointerDown}
-      onDoubleClick={() => {
-        if (!disabled && !busy) focalPoint.onChange({ x: 50, y: 50 })
-      }}
-      onKeyDown={onKeyDown}
-    >
-      <img
-        src={src}
-        alt={t('inspector.currentImage')}
-        draggable={false}
-        className="pointer-events-none size-full object-contain"
-        onLoad={(event) => {
-          const el = event.currentTarget
-          if (el.naturalWidth > 0 && el.naturalHeight > 0) {
-            setNatural({ width: el.naturalWidth, height: el.naturalHeight })
-          }
+    <div className="space-y-2">
+      <div
+        ref={boxRef}
+        data-focal-point-picker=""
+        tabIndex={disabled ? -1 : 0}
+        aria-label={t('inspector.focalPoint')}
+        title={t('inspector.focalPointHint')}
+        className="relative flex h-44 w-full cursor-crosshair touch-none select-none overflow-hidden rounded-control bg-sub focus-visible:outline-2 focus-visible:outline-brand"
+        style={CHECKERBOARD_STYLE}
+        onPointerDown={onPointerDown}
+        onDoubleClick={() => {
+          if (!disabled && !busy) focalPoint.onChange({ x: 50, y: 50 })
         }}
-      />
-      <span
-        data-focal-point-marker=""
-        className="pointer-events-none absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-brand shadow-pop"
-        style={markerStyle}
-      />
-      <Button
-        variant="bare"
-        className="group absolute right-2 bottom-2 z-10 h-7 rounded-row bg-surface/90 px-2.5 text-caption font-medium text-ink shadow-pop hover:bg-surface"
-        aria-label={t('inspector.uploadImage')}
-        aria-busy={!!busy || undefined}
-        disabled={!!busy || disabled}
-        onPointerDown={(event) => event.stopPropagation()}
-        onDoubleClick={(event) => event.stopPropagation()}
-        onClick={onUploadClick}
+        onKeyDown={onKeyDown}
       >
-        <span className="flex items-center gap-1.5 opacity-100">
-          <UploadIcon size="rail" />
-          {busy === 'upload'
-            ? t('inspector.uploading')
-            : busy === 'url'
-              ? t('inspector.loading')
-              : t('inspector.uploadImage')}
-        </span>
-      </Button>
+        <img
+          src={src}
+          alt={t('inspector.currentImage')}
+          draggable={false}
+          className="pointer-events-none size-full object-contain"
+          onLoad={(event) => {
+            const el = event.currentTarget
+            if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+              setNatural({ width: el.naturalWidth, height: el.naturalHeight })
+            }
+          }}
+        />
+        <span
+          data-focal-point-marker=""
+          className="pointer-events-none absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-brand shadow-pop"
+          style={markerStyle}
+        />
+      </div>
+      <div className="flex gap-1.5">
+        <Button
+          variant="bare"
+          className="h-7 min-w-0 flex-1 justify-center rounded-row bg-sub px-2 text-label font-normal text-ink hover:bg-paper-deep"
+          aria-label={t('inspector.uploadImage')}
+          aria-busy={!!busy || undefined}
+          disabled={!!busy || disabled}
+          onClick={onUploadClick}
+        >
+          <span className="flex items-center gap-1.5 opacity-100">
+            <UploadIcon size="rail" />
+            {busy === 'upload'
+              ? t('inspector.uploading')
+              : busy === 'url'
+                ? t('inspector.loading')
+                : t('inspector.uploadImage')}
+          </span>
+        </Button>
+        {focalPoint.onCrop && (
+          <Button
+            variant="bare"
+            className="h-7 flex-none justify-center gap-1.5 rounded-row bg-sub px-2.5 text-label font-normal text-ink hover:bg-paper-deep"
+            aria-label={t('inspector.cropImage')}
+            disabled={!!busy || disabled}
+            onClick={focalPoint.onCrop}
+          >
+            <CropIcon size="rail" />
+            {t('inspector.cropImage')}
+          </Button>
+        )}
+      </div>
     </div>
   )
 }
