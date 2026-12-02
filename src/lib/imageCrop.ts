@@ -252,9 +252,9 @@ export function imageHtml(html: string, box: ImageBox): string {
   return serialize(doc)
 }
 
-/* ---- focal point & interactive crop mode ---- */
+/* ---- interactive crop mode ---- */
 
-/** A focal point on an image as percentages (0–100 along each axis). */
+/** An image's position in its box as percentages (0–100 along each axis), as `object-position` reads. */
 export interface FocalPoint {
   x: number
   y: number
@@ -267,15 +267,11 @@ export interface ViewBoxInsets {
   left: number
 }
 
-const FOCAL_POINT_MODES = new Set(['cover', 'none', 'scale-down'])
 const MIN_CROP_BOX_PX = 16
 const MAX_CROP_ZOOM = 20
+/** how far the crop bar's slider zooms; the handles go on to `MAX_CROP_ZOOM` */
+const MAX_SLIDER_ZOOM = 5
 const COVER_EPSILON_PX = 0.5
-
-/** Whether the sizing mode can clip the image, so a focal point chooses which part stays in view. */
-export function supportsFocalPoint(mode: string): boolean {
-  return FOCAL_POINT_MODES.has(mode)
-}
 
 function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n))
@@ -283,20 +279,6 @@ function clamp(n: number, min: number, max: number): number {
 
 function roundPct(n: number): number {
   return Math.round(n * 100) / 100
-}
-
-/** Clamp a focal point to [0, 100] and round to whole percentages. */
-export function clampFocalPoint(point: FocalPoint): FocalPoint {
-  return {
-    x: Math.round(clamp(point.x, 0, 100)),
-    y: Math.round(clamp(point.y, 0, 100)),
-  }
-}
-
-/** Format a focal point as CSS percentages (`object-position` / `background-position`). */
-export function formatFocalPoint(point: FocalPoint): string {
-  const clamped = clampFocalPoint(point)
-  return `${clamped.x}% ${clamped.y}%`
 }
 
 const X_KEYWORDS: Record<string, number> = { left: 0, center: 50, right: 100 }
@@ -356,22 +338,6 @@ export function parsePosition(value: string | undefined, box?: Size, drawn?: Siz
     return { x, y }
   }
   return { x: 50, y: 50 }
-}
-
-/** Where an `object-contain` preview image sits inside `container`, in container px. */
-export function containedRect(container: Size, natural: Size | null): Rect {
-  if (!natural || natural.width <= 0 || natural.height <= 0 || container.width <= 0 || container.height <= 0) {
-    return { x: 0, y: 0, width: Math.max(0, container.width), height: Math.max(0, container.height) }
-  }
-  const scale = Math.min(container.width / natural.width, container.height / natural.height)
-  const width = natural.width * scale
-  const height = natural.height * scale
-  return {
-    x: (container.width - width) / 2,
-    y: (container.height - height) / 2,
-    width,
-    height,
-  }
 }
 
 /** Parse CSS `object-view-box: inset(...)` percentage insets, or null when unset/invalid. */
@@ -459,6 +425,28 @@ export function clampImagePan(image: Rect, box: Rect): Rect {
     x: clamp(image.x, minX, maxX),
     y: clamp(image.y, minY, maxY),
   }
+}
+
+/** Snap a panned `image` so its centre sits on `box`'s centre, on each axis where it is within
+ *  `tolerance` and has room to move (an axis the picture only just covers is centred already).
+ *  `x` / `y` say which axes snapped (a vertical / horizontal centre line to draw). */
+export function snapPanToCenter(image: Rect, box: Rect, tolerance: number): { image: Rect; x: boolean; y: boolean } {
+  const dx = box.x + box.width / 2 - (image.x + image.width / 2)
+  const dy = box.y + box.height / 2 - (image.y + image.height / 2)
+  const x = Math.abs(image.width - box.width) > COVER_EPSILON_PX && Math.abs(dx) <= tolerance
+  const y = Math.abs(image.height - box.height) > COVER_EPSILON_PX && Math.abs(dy) <= tolerance
+  return { image: { ...image, x: x ? image.x + dx : image.x, y: y ? image.y + dy : image.y }, x, y }
+}
+
+/** The crop zoom slider's scale: a share of its track (0 to 1) for a zoom factor, logarithmic so the
+ *  first doubling takes as much track as the last. */
+export function zoomToSlider(zoomFactor: number): number {
+  return clamp(Math.log(Math.max(1, zoomFactor)) / Math.log(MAX_SLIDER_ZOOM), 0, 1)
+}
+
+/** The zoom factor at a share of the crop zoom slider's track. */
+export function sliderToZoom(share: number): number {
+  return Math.pow(MAX_SLIDER_ZOOM, clamp(share, 0, 1))
 }
 
 /** Compute where the full picture initially sits (relative to the element's box) when entering crop mode. */

@@ -1342,14 +1342,13 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   document is hidden and a plain `<img>` with the image's own styles shows each move (`flushSync` with the
   store's resize, so a crop is never drawn against the old size); the markup is written once at the release,
   and the stand-in stays until the document shows it.
-  Images (`<img>` layers, CSS background fills and standalone pasted image shells) also support a focal point
-  in the Image popover (`ImageFill.tsx`: clicking or dragging sets percentage `object-position` or
-  `background-position` when Sizing is Fill, Original size or Scale down) and an interactive crop mode
-  (`ImageCropEditor.tsx`, #637): double-clicking an image or clicking Crop shows the whole picture faded around
+  Images (`<img>` layers, CSS background fills and standalone pasted image shells) also have an interactive crop
+  mode (`ImageCropEditor.tsx`, #637): double-clicking an image or picking Crop in the Image popover's Sizing menu
+  (`ImageFill.tsx`; any other sizing there drops the crop) shows the whole picture faded around
   its box, dragging pans it, dragging handles scales or crops it (writing `object-fit: cover` + `object-position`
   and `object-view-box: inset(...)` for `<img>`, `background-size` + `background-position` for backgrounds, or
-  percentage shell coordinates for standalone pasted images), Enter or clicking outside applies as one undo step,
-  and Esc cancels. Tests: `imageCrop.test.ts`, `imageCrop.browser.test.ts`.
+  percentage shell coordinates for standalone pasted images), Enter, Save or clicking outside applies as one undo step,
+  and Esc or Cancel discards. A panned picture snaps to the box's centre (Alt bypasses); the bar's zoom is a `Slider`. Tests: `imageCrop.test.ts`, `imageCrop.browser.test.ts`.
   The frame Inspector's X / Y / W / H are the same `NumberField` the element panel uses
   (`src/components/ui/property-field.tsx`): the field's icon is the drag handle, the unit when it
   has none (`useValueScrub`, `data-scrub`; Shift ×10, Alt ×0.1, Esc cancels) and ↑/↓ nudge. A drag

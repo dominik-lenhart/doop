@@ -25,7 +25,7 @@ const PHOTO_2X1 =
       '</svg>',
   )
 
-describe.skipIf(!findBrowserPath())('image focal point & crop mode', () => {
+describe.skipIf(!findBrowserPath())('image crop mode', () => {
   const pages = pagePerTest()
   let page: Page
   let saved: Frame
@@ -67,87 +67,6 @@ describe.skipIf(!findBrowserPath())('image focal point & crop mode', () => {
     await page.goto(fixtureUrl('elementPanel.html'))
     await page.waitForFunction(() => 'elementPanelHarness' in window)
   }, 60_000)
-
-  it('sets focal point on an <img> for Fill, Original size and Scale down, hides it on Fit/Stretch, and holds across resize', async () => {
-    const frame = await seed(
-      `<!doctype html><html><head></head><body style="margin:0"><img id="photo" src="${PHOTO_2X1}" style="width:120px;height:120px;object-fit:cover;display:block"></body></html>`,
-      { select: '#photo' },
-    )
-    await page.waitForSelector('[aria-label="Image fill"]')
-    await page.click('[aria-label="Image fill"]')
-    await page.waitForSelector('[data-focal-point-picker]')
-
-    // Drag focal point toward the left-top quadrant of the contained 2:1 preview
-    const picker = await page.$eval('[data-focal-point-picker]', (el) => {
-      const r = el.getBoundingClientRect()
-      return { left: r.left, top: r.top, width: r.width, height: r.height }
-    })
-    // Wait until the preview image has loaded its natural size so letterboxing is exact
-    await page.waitForFunction(() => {
-      const img = document.querySelector<HTMLImageElement>('[data-focal-point-picker] img')
-      return !!img && img.naturalWidth === 200 && img.naturalHeight === 100
-    })
-    const startX = picker.left + picker.width * 0.5
-    const startY = picker.top + picker.height * 0.5
-    const targetX = picker.left + picker.width * 0.2
-    const targetY = picker.top + picker.height * 0.5
-    await page.mouse.move(startX, startY)
-    await page.mouse.down()
-    await page.mouse.move(targetX, targetY, { steps: 4 })
-    await page.mouse.up()
-
-    await frame.waitForFunction(() => getComputedStyle(document.querySelector('#photo')!).objectPosition === '20% 50%')
-    await expect.poll(() => saved.html).toContain('object-position: 20% 50%')
-
-    // Resizing the box keeps the percentage focal point intact
-    await page.click('input[aria-label="Width"]', { count: 3 })
-    await page.keyboard.type('160')
-    await page.keyboard.press('Enter')
-    await frame.waitForFunction(() => getComputedStyle(document.querySelector('#photo')!).width === '160px')
-    expect(await frame.$eval('#photo', (el) => getComputedStyle(el).objectPosition)).toBe('20% 50%')
-
-    // Re-open the Image popover (clicking Width dismissed it) and verify focal point visibility per sizing mode
-    await page.click('[aria-label="Image fill"]')
-    await page.waitForSelector('[aria-label="Image sizing"]')
-    await page.select('[aria-label="Image sizing"]', 'contain')
-    await page.waitForSelector('[data-focal-point-picker]', { hidden: true })
-    await page.select('[aria-label="Image sizing"]', 'fill')
-    expect(await page.$('[data-focal-point-picker]')).toBeNull()
-    await page.select('[aria-label="Image sizing"]', 'none')
-    await page.waitForSelector('[data-focal-point-picker]')
-    await page.select('[aria-label="Image sizing"]', 'scale-down')
-    await page.waitForSelector('[data-focal-point-picker]')
-  }, 20_000)
-
-  it('sets focal point on a background-image layer as percentages and undoes cleanly', async () => {
-    const frame = await seed(
-      `<!doctype html><html><head></head><body style="margin:0"><div id="hero" style="width:160px;height:160px;background-image:url('${PHOTO_2X1}');background-size:cover;background-position:50% 50%;background-repeat:no-repeat"></div></body></html>`,
-      { select: '#hero' },
-    )
-    await page.waitForSelector('[aria-label="Image fill"]')
-    await page.click('[aria-label="Image fill"]')
-    await page.waitForSelector('[data-focal-point-picker]')
-    await page.waitForFunction(() => {
-      const img = document.querySelector<HTMLImageElement>('[data-focal-point-picker] img')
-      return !!img && img.naturalWidth === 200
-    })
-
-    const picker = await page.$eval('[data-focal-point-picker]', (el) => {
-      const r = el.getBoundingClientRect()
-      return { left: r.left, top: r.top, width: r.width, height: r.height }
-    })
-    await page.mouse.click(picker.left + picker.width * 0.8, picker.top + picker.height * 0.5)
-
-    await frame.waitForFunction(
-      () => getComputedStyle(document.querySelector('#hero')!).backgroundPosition === '80% 50%',
-    )
-    await expect.poll(() => saved.html).toContain('background-position: 80% 50%')
-
-    await page.evaluate(() => (window as unknown as CropWindow).elementPanelHarness.undo())
-    await frame.waitForFunction(
-      () => getComputedStyle(document.querySelector('#hero')!).backgroundPosition === '50% 50%',
-    )
-  }, 20_000)
 
   it('opens crop mode on double-click for an <img>, pans & zooms, applies as one undo step, cancels on Esc, and survives reload', async () => {
     const html = `<!doctype html><html><head></head><body style="margin:0"><img id="photo" src="${PHOTO_2X1}" style="width:160px;height:120px;object-fit:cover;object-position:50% 50%;display:block"></body></html>`
@@ -221,15 +140,15 @@ describe.skipIf(!findBrowserPath())('image focal point & crop mode', () => {
     expect(Math.max(r, b) - g).toBeGreaterThan(80)
   }, 25_000)
 
-  it('opens crop mode from the Image popover Crop button on a background-image and applies on click outside', async () => {
+  it('opens crop mode from the Image popover Sizing menu on a background-image and applies on click outside', async () => {
     const frame = await seed(
       `<!doctype html><html><head></head><body style="margin:0"><div id="hero" style="width:160px;height:120px;background-image:url('${PHOTO_2X1}');background-size:cover;background-position:50% 50%;background-repeat:no-repeat"></div></body></html>`,
       { select: '#hero' },
     )
     await page.waitForSelector('[aria-label="Image fill"]')
     await page.click('[aria-label="Image fill"]')
-    await page.waitForSelector('[aria-label="Crop"]')
-    await page.click('[aria-label="Crop"]')
+    await page.waitForSelector('[aria-label="Image sizing"]')
+    await page.select('[aria-label="Image sizing"]', 'crop')
     await page.waitForSelector('[data-crop-editor]')
 
     // Zoom SE corner outward so background-size switches to % auto, then click outside to apply
@@ -288,33 +207,17 @@ describe.skipIf(!findBrowserPath())('image focal point & crop mode', () => {
     expect(saved.height).toBe(100)
   }, 20_000)
 
-  it('aligns crop box to content-box on padded/bordered <img> and allows clicking bottom-right focal point unobstructed', async () => {
-    const frame = await seed(
+  it('aligns crop box to content-box on padded/bordered <img>', async () => {
+    await seed(
       `<!doctype html><html><head></head><body style="margin:0"><img id="photo" src="${PHOTO_2X1}" style="width:160px;height:120px;box-sizing:border-box;border:6px solid #000;padding:10px;object-fit:cover;display:block"></body></html>`,
       { select: '#photo' },
     )
     await page.waitForSelector('[aria-label="Image fill"]')
     await page.click('[aria-label="Image fill"]')
-    await page.waitForSelector('[data-focal-point-picker]')
-    await page.waitForFunction(() => {
-      const img = document.querySelector<HTMLImageElement>('[data-focal-point-picker] img')
-      return !!img && img.naturalWidth === 200
-    })
-    // Click near bottom-right corner of the preview — Upload button is below the preview and must not block it
-    const picker = await page.$eval('[data-focal-point-picker]', (el) => {
-      const r = el.getBoundingClientRect()
-      return { left: r.left, top: r.top, width: r.width, height: r.height }
-    })
-    await page.mouse.click(picker.left + picker.width * 0.92, picker.top + picker.height * 0.92)
-    await frame.waitForFunction(() => {
-      const [x, y] = getComputedStyle(document.querySelector('#photo')!)
-        .objectPosition.split(' ')
-        .map((s) => parseFloat(s))
-      return (x ?? 0) >= 85 && (y ?? 0) >= 85
-    })
+    await page.waitForSelector('[aria-label="Image sizing"]')
 
-    // Enter crop mode via Crop button and verify crop box matches the content-box (160 - 32 = 128, 120 - 32 = 88)
-    await page.click('[aria-label="Crop"]')
+    // Enter crop mode via the Sizing menu and verify crop box matches the content-box (160 - 32 = 128, 120 - 32 = 88)
+    await page.select('[aria-label="Image sizing"]', 'crop')
     await page.waitForSelector('[data-crop-box]')
     const cropBox = await page.$eval('[data-crop-box]', (el) => {
       const r = el.getBoundingClientRect()
@@ -323,6 +226,45 @@ describe.skipIf(!findBrowserPath())('image focal point & crop mode', () => {
     expect(cropBox).toEqual({ width: 128, height: 88 })
     await page.keyboard.press('Escape')
     await page.waitForSelector('[data-crop-editor]', { hidden: true })
+  }, 20_000)
+
+  it('shows a cropped <img> as Crop in the Sizing menu, and another sizing drops the crop', async () => {
+    const frame = await seed(
+      `<!doctype html><html><head></head><body style="margin:0"><img id="photo" src="${PHOTO_2X1}" style="width:120px;height:120px;object-fit:cover;object-position:20% 30%;object-view-box:inset(10% 20% 10% 20%);display:block"></body></html>`,
+      { select: '#photo' },
+    )
+    await page.waitForSelector('[aria-label="Image fill"]')
+    await page.click('[aria-label="Image fill"]')
+    await page.waitForFunction(
+      () => document.querySelector<HTMLSelectElement>('[aria-label="Image sizing"]')?.value === 'crop',
+    )
+    await page.select('[aria-label="Image sizing"]', 'contain')
+    await frame.waitForFunction(() => {
+      const style = getComputedStyle(document.querySelector('#photo')!)
+      return style.objectFit === 'contain' && style.objectPosition === '50% 50%'
+    })
+    await expect.poll(() => saved.html).toContain('object-fit: contain')
+    expect(saved.html).not.toContain('object-view-box')
+    expect(saved.html).not.toContain('object-position')
+  }, 20_000)
+
+  it('puts a cropped pasted image back over its whole shell when another sizing is picked', async () => {
+    const shellHtml =
+      '<!doctype html>\n<html style="width:100%;height:100%;margin:0;overflow:hidden"><head></head>' +
+      '<body style="width:100%;height:100%;margin:0;" data-doop-canvas-element="true">' +
+      `<img data-doop-drawing="image" src="${PHOTO_2X1}" alt="shot" style="position:absolute;left:-25%;top:-25%;width:150%;height:150%;box-sizing:border-box;margin:0;display:block;object-fit:contain;"></body></html>`
+    const frame = await seed(shellHtml, { width: 200, height: 100, select: 'img' })
+    await page.waitForSelector('[aria-label="Image fill"]')
+    await page.click('[aria-label="Image fill"]')
+    await page.waitForSelector('[aria-label="Image sizing"]')
+    await page.select('[aria-label="Image sizing"]', 'cover')
+    await frame.waitForFunction(() => {
+      const img = document.querySelector('img')!
+      const style = getComputedStyle(img)
+      return style.objectFit === 'cover' && img.offsetLeft === 0 && img.offsetWidth === 200 && img.offsetHeight === 100
+    })
+    await expect.poll(() => saved.html).toContain('width: 100%')
+    expect(saved.width).toBe(200)
   }, 20_000)
 
   it('keeps double-clicking text inside a background-image container in text-edit mode', async () => {
@@ -340,25 +282,16 @@ describe.skipIf(!findBrowserPath())('image focal point & crop mode', () => {
     expect(await page.$('[data-crop-editor]')).toBeNull()
   }, 20_000)
 
-  it('ignores Cmd/Ctrl+0 on focal picker, hides inline !important backgrounds during crop, and closes crop on remote edit', async () => {
+  it('hides inline !important backgrounds during crop, and closes crop on remote edit', async () => {
     const html = `<!doctype html><html><head></head><body style="margin:0"><div id="hero" style="width:160px;height:120px;background-image:url('${PHOTO_2X1}') !important;background-size:cover;background-position:25% 75%;background-repeat:no-repeat"></div></body></html>`
     const frame = await seed(html, { select: '#hero' })
 
-    // Focus focal picker and press Ctrl+0 and Meta+0 -> focal point must NOT reset to 50% 50%
     await page.waitForSelector('[aria-label="Image fill"]')
     await page.click('[aria-label="Image fill"]')
-    await page.waitForSelector('[data-focal-point-picker]')
-    await page.focus('[data-focal-point-picker]')
-    await page.keyboard.down('Control')
-    await page.keyboard.press('0')
-    await page.keyboard.up('Control')
-    await page.keyboard.down('Meta')
-    await page.keyboard.press('0')
-    await page.keyboard.up('Meta')
-    expect(await frame.$eval('#hero', (el) => getComputedStyle(el).backgroundPosition)).toBe('25% 75%')
+    await page.waitForSelector('[aria-label="Image sizing"]')
 
     // Open crop mode on inline !important background -> live background must be hidden while cropping
-    await page.click('[aria-label="Crop"]')
+    await page.select('[aria-label="Image sizing"]', 'crop')
     await page.waitForSelector('[data-crop-editor]')
     await frame.waitForFunction(() => getComputedStyle(document.querySelector('#hero')!).backgroundImage === 'none')
 

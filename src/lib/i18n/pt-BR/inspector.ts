@@ -189,7 +189,6 @@ export const inspector: Catalog['inspector'] = {
   imageSizeOriginal: 'Tamanho original',
   imageSizeScaleDown: 'Reduzir',
   imageSizeTile: 'Repetir',
-  imageSizeCustom: 'Personalizado',
   imageUrlInvalid: 'Insira uma URL de imagem válida.',
   imageUrlProtocol: 'Use uma URL de imagem http ou https.',
   imageUrlTimeout: 'A imagem demorou demais para carregar. Tente outra URL.',
@@ -213,9 +212,6 @@ export const inspector: Catalog['inspector'] = {
   loading: 'Carregando…',
   sizing: 'Tamanho',
   imageSizing: 'Dimensionamento da imagem',
-  focalPoint: 'Ponto focal',
-  focalPointHint: 'Clique ou arraste para definir o ponto focal',
-  resetFocalPoint: 'Redefinir ponto focal',
   cropImage: 'Recortar',
 
   // prototype interactions

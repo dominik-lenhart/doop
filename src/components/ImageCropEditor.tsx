@@ -12,10 +12,12 @@ import { recordUpdates } from '../lib/history'
 import { useT } from '../lib/i18n'
 import {
   clampImagePan,
-  coverImageRect,
   cropToShellPatch,
   cropToStylePatch,
   cropZoomFactor,
+  sliderToZoom,
+  snapPanToCenter,
+  zoomToSlider,
   imageShellBox,
   initialCropImageRect,
   resizeCropBox,
@@ -26,8 +28,8 @@ import {
 } from '../lib/imageCrop'
 import { isTypingTarget } from '../lib/keys'
 import { useStore } from '../lib/store'
-import { Pressable } from './ui/pressable'
-import { NumberField } from './ui/property-field'
+import { Button } from './ui/button'
+import { Slider } from './ui/slider'
 
 export interface ImageCropSource {
   selector: string
@@ -50,11 +52,14 @@ export interface ImageCropSource {
 }
 
 const PROBE_TIMEOUT_MS = 3000
+const HAIRLINE = 'calc(1px / var(--zoom, 1))'
 const GRIP_SIZE = 'calc(8px / var(--zoom, 1))'
 const EDGE_HIT = 'calc(8px / var(--zoom, 1))'
-const CROP_BAR_LONG = 'calc(20px / var(--zoom, 1))'
-const CROP_BAR_THICK = 'calc(4px / var(--zoom, 1))'
-const CROP_CORNER_ARM = 'calc(14px / var(--zoom, 1))'
+const CROP_BAR_LONG = 'calc(14px / var(--zoom, 1))'
+const CROP_BAR_THICK = 'calc(2px / var(--zoom, 1))'
+const CROP_CORNER_ARM = 'calc(10px / var(--zoom, 1))'
+/** screen px within which a panned picture's centre snaps to the crop box's */
+const SNAP_PX = 6
 const CROP_CORNER_HIT = 'calc(18px / var(--zoom, 1))'
 const HANDLE_CORNER_CLASS =
   'pointer-events-auto absolute touch-none bg-white shadow-[0_0_0_calc(1.5px/var(--zoom,1))_var(--brand)]'
@@ -207,6 +212,7 @@ export function ImageCropEditor({
   const [boxRect, setBoxRect] = useState<Rect>(initial.initialBox)
   const [imageRect, setImageRect] = useState<Rect>(initial.initialImage)
   const [activeDrag, setActiveDrag] = useState<'pan' | 'image' | 'box' | null>(null)
+  const [snapped, setSnapped] = useState({ x: false, y: false })
   const [saving, setSaving] = useState(false)
 
   const boxRef = useRef(boxRect)
@@ -375,17 +381,18 @@ export function ImageCropEditor({
       target.removeEventListener('lostpointercapture', onCancel)
       if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId)
       setActiveDrag(null)
+      setSnapped({ x: false, y: false })
     }
 
     const applyMove = (ev: PointerEvent) => {
       const zoom = useStore.getState().viewport.zoom
       const delta = derotateDelta({ dx: (ev.clientX - startX) / zoom, dy: (ev.clientY - startY) / zoom }, screenTurn)
       if (mode === 'pan') {
-        const nextImage = clampImagePan(
-          { ...startImage, x: startImage.x + delta.dx, y: startImage.y + delta.dy },
-          startBox,
-        )
-        updateCrop(startBox, nextImage)
+        const moved = clampImagePan({ ...startImage, x: startImage.x + delta.dx, y: startImage.y + delta.dy }, startBox)
+        /* Alt lets the picture pass its centre freely, as it bypasses every other snap */
+        const snap = snapPanToCenter(moved, startBox, ev.altKey ? -1 : SNAP_PX / zoom)
+        setSnapped({ x: snap.x, y: snap.y })
+        updateCrop(startBox, snap.image)
       } else if (mode === 'image' && handle) {
         const nextImage = resizeCropImage(handle, startImage, startBox, initial.natural, delta, {
           fromCenter: ev.altKey,
@@ -422,22 +429,13 @@ export function ImageCropEditor({
     target.addEventListener('lostpointercapture', onCancel)
   }
 
-  function resetCrop() {
+  function setZoom(share: number) {
     if (saving) return
-    const nextBox = initial.initialBox
-    const nextImage = coverImageRect({ width: nextBox.width, height: nextBox.height }, initial.natural)
-    updateCrop(nextBox, nextImage)
-  }
-
-  function setZoomPercent(percent: number) {
-    if (saving) return
-    const nextImage = zoomCropImage(imageRef.current, boxRef.current, initial.natural, percent / 100)
+    const nextImage = zoomCropImage(imageRef.current, boxRef.current, initial.natural, sliderToZoom(share))
     updateCrop(boxRef.current, nextImage)
   }
 
-  const zoomPercent = Math.round(
-    cropZoomFactor(imageRect, { width: boxRect.width, height: boxRect.height }, initial.natural) * 100,
-  )
+  const zoomFactor = cropZoomFactor(imageRect, { width: boxRect.width, height: boxRect.height }, initial.natural)
   const place = selectionBox(initial.rect, initial.rotation, initial.box)
 
   return (
@@ -472,8 +470,8 @@ export function ImageCropEditor({
               style={{ opacity: 0.35 * initial.opacity }}
             />
             <div
-              className="pointer-events-none absolute inset-0 shadow-[inset_0_0_0_calc(1px/var(--zoom,1))_var(--brand)]"
-              style={{ opacity: 0.55 }}
+              className="pointer-events-none absolute inset-0 border-dashed border-brand"
+              style={{ borderWidth: HAIRLINE, opacity: 0.7 }}
             />
           </div>
 
@@ -515,15 +513,40 @@ export function ImageCropEditor({
 
           {/* Crisp border around the visible crop box */}
           <div
-            className="pointer-events-none absolute shadow-[inset_0_0_0_calc(1.5px/var(--zoom,1))_var(--brand)]"
+            className="pointer-events-none absolute border-dashed border-brand"
             style={{
               left: boxRect.x,
               top: boxRect.y,
               width: boxRect.width,
               height: boxRect.height,
               borderRadius: initial.borderRadius,
+              borderWidth: HAIRLINE,
             }}
           />
+
+          {/* Centre lines, while a panned picture is snapped to the box's centre */}
+          {activeDrag === 'pan' && (snapped.x || snapped.y) && (
+            <div
+              data-crop-snap=""
+              className="pointer-events-none absolute"
+              style={{ left: boxRect.x, top: boxRect.y, width: boxRect.width, height: boxRect.height }}
+            >
+              {snapped.x && (
+                <div
+                  data-crop-snap-line="x"
+                  className="absolute inset-y-0 left-1/2 -translate-x-1/2 bg-accent-ink"
+                  style={{ width: HAIRLINE }}
+                />
+              )}
+              {snapped.y && (
+                <div
+                  data-crop-snap-line="y"
+                  className="absolute inset-x-0 top-1/2 -translate-y-1/2 bg-accent-ink"
+                  style={{ height: HAIRLINE }}
+                />
+              )}
+            </div>
+          )}
 
           {/* Full-image handles: scale the picture proportionally (zoom in/out) */}
           <div
@@ -588,7 +611,7 @@ export function ImageCropEditor({
                     key={handle}
                     data-crop-box-handle={handle}
                     aria-label={t('stage.cropBoxHandle')}
-                    className="pointer-events-auto absolute touch-none rounded-full bg-ink shadow-[0_0_0_calc(1px/var(--zoom,1))_white]"
+                    className="pointer-events-auto absolute touch-none bg-ink shadow-[0_0_0_calc(1px/var(--zoom,1))_white]"
                     style={{
                       left: pos.left,
                       top: pos.top,
@@ -621,28 +644,23 @@ export function ImageCropEditor({
                     }}
                     onPointerDown={(e) => startDrag(e, 'box', handle)}
                   >
-                    <span
-                      className="pointer-events-none absolute rounded-full bg-ink shadow-[0_0_0_calc(1px/var(--zoom,1))_white]"
-                      style={{
-                        left: isWest ? '50%' : undefined,
-                        right: isWest ? undefined : '50%',
-                        top: '50%',
-                        width: CROP_CORNER_ARM,
-                        height: CROP_BAR_THICK,
-                        transform: 'translateY(-50%)',
-                      }}
-                    />
-                    <span
-                      className="pointer-events-none absolute rounded-full bg-ink shadow-[0_0_0_calc(1px/var(--zoom,1))_white]"
+                    {/* one square-cut angle, its corner on the box's: drawn for the north-west and mirrored */}
+                    <svg
+                      aria-hidden
+                      viewBox="0 0 10 10"
+                      className="pointer-events-none absolute overflow-visible"
                       style={{
                         left: '50%',
-                        top: isNorth ? '50%' : undefined,
-                        bottom: isNorth ? undefined : '50%',
-                        width: CROP_BAR_THICK,
+                        top: '50%',
+                        width: CROP_CORNER_ARM,
                         height: CROP_CORNER_ARM,
-                        transform: 'translateX(-50%)',
+                        transformOrigin: '10% 10%',
+                        transform: `translate(-10%, -10%) scale(${isWest ? 1 : -1}, ${isNorth ? 1 : -1})`,
                       }}
-                    />
+                    >
+                      <path d="M1 10.5V1H10.5" fill="none" stroke="white" strokeWidth={3} />
+                      <path d="M1 10V1H10" fill="none" stroke="var(--ink)" strokeWidth={2} />
+                    </svg>
                   </div>
                 )
               })}
@@ -655,48 +673,25 @@ export function ImageCropEditor({
         createPortal(
           <div
             data-crop-editor=""
-            className="absolute bottom-24 left-1/2 z-40 flex max-w-[90%] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-control border border-line bg-surface px-3 py-2 text-label text-ink shadow-pop"
+            className="absolute bottom-24 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-control bg-surface py-1.5 pr-1.5 pl-3 text-label text-ink shadow-pop"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <span>{saving ? t('stage.saving') : t('stage.cropHint')}</span>
-            <NumberField
+            <span className="pr-1 font-medium">{saving ? t('stage.saving') : t('inspector.cropImage')}</span>
+            <span aria-hidden className="h-5 w-px bg-line" />
+            <Slider
               label={t('stage.cropZoom')}
-              className="w-[74px] flex-none"
-              min={100}
-              max={500}
-              slider={[100, 500]}
-              value={zoomPercent}
-              unit="%"
+              valueText={`${Math.round(zoomFactor * 100)}%`}
+              value={zoomToSlider(zoomFactor)}
               disabled={saving}
-              onCommit={setZoomPercent}
+              onValueChange={setZoom}
             />
-            <Pressable
-              layout="inline"
-              focus="ring"
-              disabled={saving}
-              className="text-ink-soft disabled:opacity-40"
-              onClick={resetCrop}
-            >
-              {t('stage.cropReset')}
-            </Pressable>
-            <Pressable
-              layout="inline"
-              focus="ring"
-              disabled={saving}
-              className="text-ink-soft disabled:opacity-40"
-              onClick={cancelAndClose}
-            >
-              {t('stage.cropCancel')}
-            </Pressable>
-            <Pressable
-              layout="inline"
-              focus="ring"
-              disabled={saving}
-              className="font-semibold text-brand disabled:opacity-40"
-              onClick={() => void applyAndClose()}
-            >
-              {t('stage.done')}
-            </Pressable>
+            <span aria-hidden className="h-5 w-px bg-line" />
+            <Button variant="ghost" size="sm" disabled={saving} onClick={cancelAndClose}>
+              {t('common.cancel')}
+            </Button>
+            <Button variant="brand" size="sm" disabled={saving} onClick={() => void applyAndClose()}>
+              {t('common.save')}
+            </Button>
           </div>,
           stage,
         )}

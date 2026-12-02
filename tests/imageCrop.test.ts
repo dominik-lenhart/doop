@@ -1,15 +1,12 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
 import {
-  clampFocalPoint,
   clampImagePan,
-  containedRect,
   coverImageRect,
   croppedBox,
   cropToShellPatch,
   cropToStylePatch,
   cropZoomFactor,
-  formatFocalPoint,
   imageHtml,
   imageResizeMode,
   imageShellBox,
@@ -24,8 +21,10 @@ import {
   resizeCropBox,
   resizeCropImage,
   resizedImage,
-  supportsFocalPoint,
+  sliderToZoom,
+  snapPanToCenter,
   zoomCropImage,
+  zoomToSlider,
 } from '../src/lib/imageCrop'
 import { resizeFrameRect } from '../src/lib/frameResize'
 
@@ -170,17 +169,7 @@ describe('resizing from the centre', () => {
   })
 })
 
-describe('focal point helpers', () => {
-  it('enables focal point only for clipping sizing modes', () => {
-    expect(supportsFocalPoint('cover')).toBe(true)
-    expect(supportsFocalPoint('none')).toBe(true)
-    expect(supportsFocalPoint('scale-down')).toBe(true)
-    expect(supportsFocalPoint('contain')).toBe(false)
-    expect(supportsFocalPoint('fill')).toBe(false)
-    expect(supportsFocalPoint('tile')).toBe(false)
-    expect(supportsFocalPoint('custom')).toBe(false)
-  })
-
+describe('image position helpers', () => {
   it('parses CSS object-position and background-position values', () => {
     expect(parsePosition(undefined)).toEqual({ x: 50, y: 50 })
     expect(parsePosition('center')).toEqual({ x: 50, y: 50 })
@@ -196,27 +185,6 @@ describe('focal point helpers', () => {
       x: 50,
       y: 50,
     })
-  })
-
-  it('clamps and formats focal points as integer percentages', () => {
-    expect(clampFocalPoint({ x: -12.4, y: 108.7 })).toEqual({ x: 0, y: 100 })
-    expect(formatFocalPoint({ x: 33.6, y: 66.2 })).toBe('34% 66%')
-  })
-
-  it('computes contained preview rect for letterboxing', () => {
-    expect(containedRect({ width: 200, height: 200 }, { width: 400, height: 200 })).toEqual({
-      x: 0,
-      y: 50,
-      width: 200,
-      height: 100,
-    })
-    expect(containedRect({ width: 200, height: 200 }, { width: 200, height: 400 })).toEqual({
-      x: 50,
-      y: 0,
-      width: 100,
-      height: 200,
-    })
-    expect(containedRect({ width: 200, height: 150 }, null)).toEqual({ x: 0, y: 0, width: 200, height: 150 })
   })
 })
 
@@ -378,5 +346,24 @@ describe('crop mode math & CSS round-trip', () => {
     // Zooming below 1 clamps to cover
     const back = zoomCropImage(zoomed, boxRect, natural, 0.5)
     expect(cropZoomFactor(back, box, natural)).toBeCloseTo(1, 4)
+  })
+
+  it('snaps a panned picture to the box centre on each axis within tolerance', () => {
+    const box = { x: 0, y: 0, width: 100, height: 100 }
+    // picture centre at (54, 130), box centre at (50, 50): x is within 6, y is not
+    const snap = snapPanToCenter({ x: -96, y: -20, width: 300, height: 300 }, box, 6)
+    expect(snap).toEqual({ image: { x: -100, y: -20, width: 300, height: 300 }, x: true, y: false })
+    // an axis the picture only just covers has nowhere to go, so it draws no line
+    expect(snapPanToCenter({ x: -96, y: 0, width: 300, height: 100 }, box, 6)).toMatchObject({ x: true, y: false })
+    expect(snapPanToCenter({ x: -96, y: -20, width: 300, height: 300 }, box, -1)).toMatchObject({ x: false, y: false })
+  })
+
+  it('maps the zoom slider logarithmically between 100% and 500%', () => {
+    expect(zoomToSlider(1)).toBe(0)
+    expect(zoomToSlider(5)).toBe(1)
+    expect(zoomToSlider(20)).toBe(1)
+    expect(sliderToZoom(0)).toBe(1)
+    expect(sliderToZoom(1)).toBeCloseTo(5)
+    expect(sliderToZoom(zoomToSlider(1.15))).toBeCloseTo(1.15)
   })
 })

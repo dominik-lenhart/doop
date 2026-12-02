@@ -1812,6 +1812,11 @@ export const FrameView = memo(function FrameView({
     !!hover &&
     selected &&
     (picked.includes(hover.selector) || probe?.selector === hover.selector || hover.selector === shellSel)
+  /* a standalone element's shape is hovered as its shell: a cropped image's
+     picture reaches past the shell, and its own box would outline what is
+     cut away instead of what shows */
+  const hoverRect =
+    hover && hover.selector === shellSel ? { x: 0, y: 0, width: frame.width, height: frame.height } : hover?.rect
   const [pickRects, setPickRects] = useState<Record<string, ProbeHit['rect'] | null>>({})
   useEffect(() => {
     if (!runtimeReady) return
@@ -2689,6 +2694,7 @@ export const FrameView = memo(function FrameView({
                 />
               )}
               {hover &&
+                hoverRect &&
                 !linkHovered &&
                 !hoverOnSelected &&
                 !editing &&
@@ -2708,10 +2714,10 @@ export const FrameView = memo(function FrameView({
                         data-hover-wash=""
                         className="absolute bg-[rgba(60,130,246,0.06)]"
                         style={{
-                          left: hover.rect.x,
-                          top: hover.rect.y,
-                          width: hover.rect.width,
-                          height: hover.rect.height,
+                          left: hoverRect.x,
+                          top: hoverRect.y,
+                          width: hoverRect.width,
+                          height: hoverRect.height,
                         }}
                       />
                     </div>
@@ -2719,16 +2725,16 @@ export const FrameView = memo(function FrameView({
                       data-hover-outline=""
                       className="pointer-events-none absolute z-[4] shadow-[inset_0_0_0_calc(1px/var(--zoom,1))_#3c82f6]"
                       style={{
-                        left: hover.rect.x,
-                        top: hover.rect.y,
-                        width: hover.rect.width,
-                        height: hover.rect.height,
+                        left: hoverRect.x,
+                        top: hoverRect.y,
+                        width: hoverRect.width,
+                        height: hoverRect.height,
                       }}
                     >
                       <span
                         className={cn(
                           'absolute top-0 left-0 whitespace-nowrap px-1.5 py-[3px] text-micro/none font-semibold text-white [font-family:ui-monospace,monospace]',
-                          hover.rect.y < 18
+                          hoverRect.y < 18
                             ? 'origin-top-left rounded-br-tag [transform:translateY(0)_scale(min(calc(1/var(--zoom,1)),2.4))]'
                             : 'origin-bottom-left rounded-tag rounded-bl-none [transform:translateY(-100%)_scale(min(calc(1/var(--zoom,1)),2.4))]',
                         )}

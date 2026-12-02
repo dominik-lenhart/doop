@@ -190,7 +190,6 @@ export const inspector = {
   imageSizeOriginal: 'Original size',
   imageSizeScaleDown: 'Scale down',
   imageSizeTile: 'Tile',
-  imageSizeCustom: 'Custom',
   imageUrlInvalid: 'Enter a valid image URL.',
   imageUrlProtocol: 'Use an http or https image URL.',
   imageUrlTimeout: 'Image took too long to load. Try another URL.',
@@ -214,9 +213,6 @@ export const inspector = {
   loading: 'Loading…',
   sizing: 'Sizing',
   imageSizing: 'Image sizing',
-  focalPoint: 'Focal point',
-  focalPointHint: 'Click or drag to set focal point',
-  resetFocalPoint: 'Reset focal point',
   cropImage: 'Crop',
 
   // prototype interactions
