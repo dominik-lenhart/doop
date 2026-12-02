@@ -1,22 +1,127 @@
 import type { ElementInfo } from '../lib/frameBridge'
+import { viewX } from './bleed'
 import { isLocked, styleTarget } from './dom'
 import { px } from './cssValues'
-import { postEdited } from './edit'
+import { candidate, postEdited } from './edit'
+import { cssPath, designRect, ownRotation, renderedBox } from './geometry'
 import { endStyleEdit, flushStyleSave, styleEdit } from './styles'
+import type { Rect, Size } from './types'
 
 /* Image fills: an <img>, or one CSS background image, which the Design
-   panel shows and replaces. */
+   panel shows and replaces, and which crop mode adjusts. */
 
 export type ImageFill = NonNullable<ElementInfo['image']>
+
+export interface ImageCropTarget {
+  selector: string
+  kind: 'img' | 'background'
+  src: string
+  size: string
+  repeat: string
+  position: string
+  viewBox?: string
+  rect: Rect
+  box: Size
+  rotation: number
+  borderRadius: string
+  opacity: number
+  naturalWidth: number | null
+  naturalHeight: number | null
+}
+
+export type ImageCropQuery = { selector: string } | { selector?: undefined; x: number; y: number }
+
+let cropEditingTarget: { selector: string; kind: 'img' | 'background' } | null = null
+
+export function syncCropVisibility(): void {
+  document.querySelectorAll('[data-v-crop-hidden]').forEach((el) => {
+    el.removeAttribute('data-v-crop-hidden')
+  })
+  document.querySelectorAll('[data-v-crop-bg-hidden]').forEach((el) => {
+    el.removeAttribute('data-v-crop-bg-hidden')
+  })
+  if (!cropEditingTarget) return
+  const el = styleTarget(cropEditingTarget.selector)
+  if (!el) return
+  el.setAttribute(cropEditingTarget.kind === 'img' ? 'data-v-crop-hidden' : 'data-v-crop-bg-hidden', '')
+}
+
+export function setCropEditing(selector: string | null, kind: 'img' | 'background' = 'img'): void {
+  cropEditingTarget = selector ? { selector, kind } : null
+  syncCropVisibility()
+}
 
 export function imageFill(el: Element, cs: CSSStyleDeclaration): ImageFill | null {
   if (el.tagName === 'IMG') {
     const img = el as HTMLImageElement
-    return { kind: 'img', src: img.currentSrc || img.src || '', size: cs.objectFit, repeat: 'no-repeat' }
+    const rawViewBox = cs.getPropertyValue('object-view-box') || img.style.getPropertyValue('object-view-box')
+    const viewBox = rawViewBox && rawViewBox !== 'none' ? rawViewBox : undefined
+    return {
+      kind: 'img',
+      src: img.currentSrc || img.src || '',
+      size: cs.objectFit,
+      repeat: 'no-repeat',
+      position: cs.objectPosition || img.style.objectPosition || '50% 50%',
+      ...(viewBox ? { viewBox } : {}),
+    }
   }
   // A single CSS image fill; leave gradients and layered backgrounds intact.
   const match = cs.backgroundImage.match(/^url\("([^"]*)"\)$/)
-  return match ? { kind: 'background', src: match[1]!, size: cs.backgroundSize, repeat: cs.backgroundRepeat } : null
+  return match
+    ? {
+        kind: 'background',
+        src: match[1]!,
+        size: cs.backgroundSize,
+        repeat: cs.backgroundRepeat,
+        position: cs.backgroundPosition || (el as HTMLElement).style.backgroundPosition || '0% 0%',
+      }
+    : null
+}
+
+export function imageCropTarget(query: ImageCropQuery): ImageCropTarget | null {
+  let el: HTMLElement | null = null
+  let selector: string | null = null
+  if ('selector' in query && query.selector) {
+    el = styleTarget(query.selector)
+    selector = query.selector
+  } else if ('x' in query && typeof query.x === 'number' && typeof query.y === 'number') {
+    const hit = document.elementsFromPoint(viewX(query.x), viewX(query.y))[0] as HTMLElement | undefined
+    if (!hit || isLocked(hit)) return null
+    if (hit.tagName !== 'IMG' && candidate(hit)) return null
+    el = hit
+    selector = hit === document.documentElement ? 'html' : hit === document.body ? 'body' : cssPath(hit)
+  }
+  if (!el || !selector || isLocked(el)) return null
+  const cs = getComputedStyle(el)
+  const fill = imageFill(el, cs)
+  if (!fill || !fill.src) return null
+  const isRoot = el === document.documentElement || el === document.body
+  const rect: Rect = isRoot
+    ? { x: 0, y: 0, width: document.documentElement.clientWidth, height: document.documentElement.clientHeight }
+    : designRect(el)
+  if (rect.width <= 0 || rect.height <= 0) return null
+  const box = isRoot
+    ? { width: rect.width, height: rect.height }
+    : (renderedBox(el, rect) ?? { width: rect.width, height: rect.height })
+  const rotation = isRoot ? 0 : ownRotation(el) || 0
+  const parsedOpacity = parseFloat(cs.opacity)
+  const img = fill.kind === 'img' ? (el as HTMLImageElement) : null
+  return {
+    selector,
+    kind: fill.kind,
+    src: fill.src,
+    size: fill.size,
+    repeat: fill.repeat,
+    position: fill.position,
+    ...(fill.viewBox ? { viewBox: fill.viewBox } : {}),
+    rect,
+    box,
+    rotation,
+    borderRadius: cs.borderRadius || '0px',
+    opacity: Number.isFinite(parsedOpacity) ? parsedOpacity : 1,
+    naturalWidth: img && img.naturalWidth > 0 ? img.naturalWidth : null,
+    naturalHeight: img && img.naturalHeight > 0 ? img.naturalHeight : null,
+  }
 }
 
 function preserveImageSize(el: HTMLImageElement, cs: CSSStyleDeclaration): void {

@@ -61,6 +61,7 @@ import {
   Hourglass,
   Timer,
   Copy,
+  Crop,
   CreditCard,
   Download,
   Ellipsis,
@@ -407,6 +408,8 @@ export const HotspotIcon = icon(SquareMousePointer)
 export const MessageSquareIcon = icon(MessageSquare)
 /** draft a page: a page skeleton */
 export const LayoutTemplateIcon = icon(LayoutTemplate)
+/** image crop mode */
+export const CropIcon = icon(Crop)
 
 /* the plan and upgrade surfaces */
 export const RocketIcon = icon(Rocket)

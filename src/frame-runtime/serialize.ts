@@ -28,6 +28,12 @@ function cleanClone(root: HTMLElement): HTMLElement {
   root.querySelectorAll('[data-v-path-hidden]').forEach((el) => {
     el.removeAttribute('data-v-path-hidden')
   })
+  root.querySelectorAll('[data-v-crop-hidden]').forEach((el) => {
+    el.removeAttribute('data-v-crop-hidden')
+  })
+  root.querySelectorAll('[data-v-crop-bg-hidden]').forEach((el) => {
+    el.removeAttribute('data-v-crop-bg-hidden')
+  })
   root.querySelectorAll('[data-v-proto-flash]').forEach((el) => {
     el.removeAttribute('data-v-proto-flash')
   })

@@ -19,6 +19,7 @@ import { drawingDropFrame, moveDrawing } from '../lib/drawingMove'
 import { useElementMove } from './ElementMove'
 import { FrameLabelLayer } from './FrameLabelLayer'
 import { MOBILE_QUERY } from '../hooks/use-mobile'
+import { ImageCropEditor, loadImageCrop, type ImageCropSource } from './ImageCropEditor'
 import { PathEditor } from './PathEditor'
 import { loadPathEdit, type PathEditSource } from '../lib/pathEditing'
 import { currentPageCanvas } from '../lib/pages'
@@ -415,10 +416,15 @@ export const FrameView = memo(function FrameView({
   const elementMove = useElementMove(frame, layoutZoom)
   const labelLayer = useContext(FrameLabelLayer)
   const [pathEdit, setPathEdit] = useState<PathEditSource | null>(null)
+  const [cropEdit, setCropEdit] = useState<ImageCropSource | null>(null)
   const editRequest = useRef(0)
   const closePathEdit = useCallback(() => {
     editRequest.current++
     setPathEdit(null)
+  }, [])
+  const closeCropEdit = useCallback(() => {
+    editRequest.current++
+    setCropEdit(null)
   }, [])
   const selected = useStore((s) => s.selectedIds.includes(frame.id))
   const contextMenuOpen = useStore((s) => s.ctxMenu?.frameId === frame.id)
@@ -504,7 +510,7 @@ export const FrameView = memo(function FrameView({
     /* the grip a resize pulls; a move ignores it */
     handle: ResizeHandle = 'se',
   ): { move: (event: PointerEvent) => void; up: () => void } | undefined {
-    if (pathEdit && probeOnClick) return
+    if ((pathEdit || cropEdit) && probeOnClick) return
     const s = useStore.getState()
     const action = resolvePointerAction({
       tool: s.tool,
@@ -1430,13 +1436,19 @@ export const FrameView = memo(function FrameView({
   /* a selected frame, or one with a comment thread open, takes its parts out
      of its own stacking context so its chrome (selection, an open thread) can
      paint above every frame on the page; a frame in front never covers it */
-  const lifted = selected || openThread !== null
+  const lifted = selected || openThread !== null || cropEdit !== null
   /* lifted, the frame's parts take its place in the stack one by one, so its
      chrome can rise above the whole page. A turned frame cannot do that: its
      wrapper's transform is a stacking context of its own whatever its
      z-index, so it keeps its place, and the whole frame rises while a thread
-     is open, since nothing in front may cover the conversation */
-  const wrapperZ = !lifted ? stack : !frame.rotation ? undefined : openThread !== null ? SELECTION_CHROME_Z : stack
+     or crop editor is open, since nothing in front may cover it */
+  const wrapperZ = !lifted
+    ? stack
+    : !frame.rotation
+      ? undefined
+      : openThread !== null || cropEdit !== null
+        ? SELECTION_CHROME_Z
+        : stack
   const [linkedThread, setLinkedThread] = useState<string | null>(deepLinkedThread)
   const [pinPos, setPinPos] = useState<Record<string, { x: number; y: number } | null>>({})
   const probeReq = useRef(0)
@@ -1507,6 +1519,7 @@ export const FrameView = memo(function FrameView({
     if (
       editing ||
       pathEdit ||
+      cropEdit ||
       dragging ||
       elementMove.moving ||
       resizing ||
@@ -1783,6 +1796,7 @@ export const FrameView = memo(function FrameView({
     selected &&
     !editing &&
     !pathEdit &&
+    !cropEdit &&
     !dragging &&
     !elementMove.moving &&
     tool === 'select' &&
@@ -1928,6 +1942,44 @@ export const FrameView = memo(function FrameView({
     return true
   }
 
+  async function openImageCrop(where: { x: number; y: number } | { selector: string }) {
+    if (!frame.html || stream || frame.locked || readOnly || pathEdit || cropEdit) return false
+    if (editing) exitEdit()
+    const request = ++editRequest.current
+    const canvasId = useStore.getState().canvas?.id
+    const pageId = useStore.getState().activePageId
+    const crop = await loadImageCrop(frame, where)
+    const state = useStore.getState()
+    const live = state.canvas?.frames.find((f) => f.id === frame.id)
+    if (
+      !crop ||
+      request !== editRequest.current ||
+      state.canvas?.id !== canvasId ||
+      state.activePageId !== pageId ||
+      state.tool !== 'select' ||
+      live?.html !== frame.html ||
+      live.locked ||
+      live.hidden
+    ) {
+      return false
+    }
+    select(frame.id)
+    closePopovers()
+    clearHover()
+    setCropEdit(crop)
+    return true
+  }
+
+  const cropRequest = useStore((s) => (s.cropRequest?.frameId === frame.id ? s.cropRequest : null))
+  const openImageCropRef = useRef(openImageCrop)
+  openImageCropRef.current = openImageCrop
+  useEffect(() => {
+    if (!cropRequest) return
+    useStore.getState().clearCropRequest()
+    if (useStore.getState().tool !== 'select') useStore.getState().setTool('select')
+    void openImageCropRef.current({ selector: cropRequest.selector })
+  }, [cropRequest])
+
   async function enterElementEdit(where: { x: number; y: number } | { selector: string }) {
     if (
       !frame.html ||
@@ -1936,6 +1988,7 @@ export const FrameView = memo(function FrameView({
       readOnly ||
       editing ||
       pathEdit ||
+      cropEdit ||
       useStore.getState().tool !== 'select'
     )
       return
@@ -1963,6 +2016,27 @@ export const FrameView = memo(function FrameView({
       closePopovers()
       clearHover()
       setPathEdit(path)
+      return
+    }
+    const crop = await loadImageCrop(frame, where)
+    const afterCropState = useStore.getState()
+    const afterCropLive = afterCropState.canvas?.frames.find((f) => f.id === frame.id)
+    if (
+      request !== editRequest.current ||
+      afterCropState.canvas?.id !== canvasId ||
+      afterCropState.activePageId !== pageId ||
+      afterCropState.tool !== 'select' ||
+      !afterCropState.selectedIds.includes(frame.id) ||
+      afterCropLive?.html !== frame.html ||
+      afterCropLive.locked ||
+      afterCropLive.hidden
+    )
+      return
+    if (crop) {
+      select(frame.id)
+      closePopovers()
+      clearHover()
+      setCropEdit(crop)
     } else if (canEdit) enterEdit('x' in where ? where : undefined)
   }
 
@@ -2102,6 +2176,7 @@ export const FrameView = memo(function FrameView({
     !editing &&
     !panMode &&
     !pathEdit &&
+    !cropEdit &&
     !dragging &&
     !elementMove.moving &&
     !resizing &&
@@ -2209,7 +2284,7 @@ export const FrameView = memo(function FrameView({
               return
             }
             const surface = target.closest('[data-frame-surface]')
-            if (!surface || editing || pathEdit) {
+            if (!surface || editing || pathEdit || cropEdit) {
               e.preventDefault()
               return
             }
@@ -2230,6 +2305,7 @@ export const FrameView = memo(function FrameView({
             !shapeMoving &&
             !editing &&
             !pathEdit &&
+            !cropEdit &&
             /* the badge's layer paints above the whole world, so it would sit
                on top of this frame's composer (an open thread is in a layer
                above the badges) */
@@ -2409,6 +2485,7 @@ export const FrameView = memo(function FrameView({
                 !editing &&
                 !panMode &&
                 !pathEdit &&
+                !cropEdit &&
                 tool === 'select' &&
                 e.button === 0 &&
                 e.isPrimary &&
@@ -2469,6 +2546,7 @@ export const FrameView = memo(function FrameView({
               if (
                 editing ||
                 pathEdit ||
+                cropEdit ||
                 dragging ||
                 elementMove.moving ||
                 resizing ||
@@ -2572,7 +2650,7 @@ export const FrameView = memo(function FrameView({
               grid it runs down the middle of the edge's line */}
             {/* a picked element inside the frame is the selection: the frame
               keeps no ring of its own then, as its grips go too */}
-            {selected && (!wantedSel || shellPicked) && !pathEdit && !stream && !shapeMoving && (
+            {selected && (!wantedSel || shellPicked) && !pathEdit && !cropEdit && !stream && !shapeMoving && (
               <div
                 data-frame-selection=""
                 className="pointer-events-none absolute inset-0 outline-solid outline-brand"
@@ -2613,6 +2691,7 @@ export const FrameView = memo(function FrameView({
                 !hoverOnSelected &&
                 !editing &&
                 !pathEdit &&
+                !cropEdit &&
                 !dragging &&
                 !elementMove.moving &&
                 !resizing && (
@@ -2665,6 +2744,7 @@ export const FrameView = memo(function FrameView({
                 selected &&
                 !editing &&
                 !pathEdit &&
+                !cropEdit &&
                 !dragging &&
                 !elementMove.moving && (
                   <div
@@ -2692,6 +2772,7 @@ export const FrameView = memo(function FrameView({
               {selected &&
                 !editing &&
                 !pathEdit &&
+                !cropEdit &&
                 !dragging &&
                 !elementMove.moving &&
                 picked
@@ -2877,6 +2958,7 @@ export const FrameView = memo(function FrameView({
               !shellLocked &&
               !readOnly &&
               !pathEdit &&
+              !cropEdit &&
               !editing && (
                 <FrameResizeHandles
                   rotation={frame.rotation ?? 0}
@@ -2886,6 +2968,7 @@ export const FrameView = memo(function FrameView({
               )}
             {elementMove.preview}
             {pathEdit && <PathEditor frame={frame} initial={pathEdit} onClose={closePathEdit} />}
+            {cropEdit && <ImageCropEditor frame={frame} initial={cropEdit} onClose={closeCropEdit} />}
           </div>
         </div>
       </ContextMenuTrigger>

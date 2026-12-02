@@ -1,15 +1,36 @@
-import { useId, useRef, useState, type ReactNode } from 'react'
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
 import type { Frame } from '../../shared/types'
 import { PRO_UPLOAD_BYTES } from '../../shared/billing'
 import { api, errorMessage } from '../lib/api'
 import { replaceElementImage, type ElementInfo, type StylePatch } from '../lib/frameBridge'
+import {
+  clampFocalPoint,
+  containedRect,
+  formatFocalPoint,
+  parseObjectViewBox,
+  parsePosition,
+  supportsFocalPoint,
+  type FocalPoint,
+  type Size,
+} from '../lib/imageCrop'
 import { isLayerLocked } from '../lib/layerEdits'
 import { useStore } from '../lib/store'
 import { Button } from './ui/button'
-import { ArrowRightIcon, UploadIcon, XIcon } from './ui/icons'
+import { ArrowRightIcon, CropIcon, UploadIcon, XIcon } from './ui/icons'
 import { Input } from './ui/input'
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './ui/popover'
-import { PropertyRow, SelectField } from './ui/property-field'
+import { Pressable } from './ui/pressable'
+import { PropertyRow, PropertyScrubContext, SelectField } from './ui/property-field'
 import { useT, type PlainMessageKey, type Translate } from '../lib/i18n'
 import { cn } from '../lib/utils'
 
@@ -23,7 +44,7 @@ const SIZES: { value: string; label: PlainMessageKey }[] = [
 ]
 
 function sizeMode(image: ImageInfo) {
-  if (image.kind === 'img') return image.size
+  if (image.kind === 'img') return parseObjectViewBox(image.viewBox) ? 'custom' : image.size
   if (image.repeat !== 'no-repeat') return 'tile'
   if (image.size === '100% 100%') return 'fill'
   if (image.size === 'auto' || image.size === 'auto auto') return 'none'
@@ -71,8 +92,12 @@ export function ImageFill({
   apply: (styles: StylePatch) => void
 }) {
   const t = useT()
+  const scrub = useContext(PropertyScrubContext)
+  const [open, setOpen] = useState(false)
   const locked = isLayerLocked(frame, selector)
   const mode = sizeMode(image)
+  const canSetFocal = supportsFocalPoint(mode) && !!image.src && !locked
+  const focal = clampFocalPoint(parsePosition(image.position))
   const sizes = [
     ...SIZES,
     image.kind === 'img'
@@ -95,37 +120,304 @@ export function ImageFill({
     }
   }
 
+  function applyFocal(point: FocalPoint) {
+    if (locked) return
+    const value = formatFocalPoint(point)
+    apply(image.kind === 'img' ? { 'object-position': value } : { 'background-position': value })
+  }
+
   function setSize(value: string) {
     if (value === 'custom' || locked) return
-    if (image.kind === 'img') apply({ 'object-fit': value })
-    else
+    if (image.kind === 'img') {
+      apply({ 'object-fit': value, ...(image.viewBox ? { 'object-view-box': null } : {}) })
+    } else {
+      const keepPosition =
+        mode !== 'custom' && supportsFocalPoint(value) && supportsFocalPoint(mode) && Boolean(image.position)
       apply({
         'background-size': value === 'fill' ? '100% 100%' : value === 'none' || value === 'tile' ? 'auto' : value,
         'background-repeat': value === 'tile' ? 'repeat' : 'no-repeat',
-        'background-position': 'center',
+        ...(keepPosition ? {} : { 'background-position': 'center' }),
       })
+    }
   }
+
+  const offCenter = focal.x !== 50 || focal.y !== 50
 
   return (
     <div className="mb-1.5">
-      <ImagePicker canvasId={frame.canvasId} src={image.src} disabled={locked} onPick={replace}>
+      <ImagePicker
+        canvasId={frame.canvasId}
+        src={image.src}
+        disabled={locked}
+        open={open}
+        onOpenChange={setOpen}
+        onPick={replace}
+        focalPoint={
+          canSetFocal
+            ? {
+                value: focal,
+                onStart: scrub?.onStart,
+                onChange: applyFocal,
+                onEnd: scrub?.onEnd,
+              }
+            : undefined
+        }
+      >
         <PropertyRow label={t('inspector.sizing')}>
           <SelectField label={t('inspector.imageSizing')} value={mode} options={sizes} onChange={setSize} />
         </PropertyRow>
+        {canSetFocal && (
+          <PropertyRow label={t('inspector.focalPoint')}>
+            <div className="flex h-[26px] min-w-0 flex-1 items-center justify-between rounded-row bg-sub px-2 font-mono text-caption text-ink-soft tabular-nums">
+              <span data-focal-point-readout="">{formatFocalPoint(focal)}</span>
+              {offCenter && (
+                <Pressable
+                  layout="inline"
+                  focus="ring"
+                  className="font-sans text-caption font-medium text-brand"
+                  aria-label={t('inspector.resetFocalPoint')}
+                  onClick={() => applyFocal({ x: 50, y: 50 })}
+                >
+                  {t('stage.cropReset')}
+                </Pressable>
+              )}
+            </div>
+          </PropertyRow>
+        )}
+        {image.src && !locked && (
+          <Button
+            variant="bare"
+            className="mt-2 h-7 w-full justify-center gap-1.5 rounded-row bg-sub text-label font-normal text-ink hover:bg-paper-deep"
+            aria-label={t('inspector.cropImage')}
+            onClick={() => {
+              setOpen(false)
+              useStore.getState().requestImageCrop(frame.id, selector)
+            }}
+          >
+            <CropIcon size="rail" />
+            {t('inspector.cropImage')}
+          </Button>
+        )}
       </ImagePicker>
     </div>
   )
 }
 
-/** The image popover: a URL field, a preview that uploads on click, and the caller's own settings
- *  under it. `onPick` gets a resolver that uploads or checks the source, so the caller can note
- *  what the design looked like before the slow part starts; whatever it throws is shown. */
+interface FocalPointControl {
+  value: FocalPoint
+  onStart?: () => void
+  onChange: (point: FocalPoint) => void
+  onEnd?: (cancel: boolean) => void
+}
+
+const CHECKERBOARD_STYLE = {
+  backgroundImage: 'conic-gradient(var(--sub) 25%, var(--surface) 0 50%, var(--sub) 0 75%, var(--surface) 0)',
+  backgroundSize: '16px 16px',
+}
+
+/** Interactive preview for choosing the focal point on an image (`object-position` / `background-position`). */
+function FocalPointPreview({
+  src,
+  busy,
+  disabled,
+  focalPoint,
+  onUploadClick,
+}: {
+  src: string
+  busy: 'upload' | 'url' | null
+  disabled: boolean
+  focalPoint: FocalPointControl
+  onUploadClick: () => void
+}) {
+  const t = useT()
+  const boxRef = useRef<HTMLDivElement>(null)
+  const cleanupRef = useRef<(() => void) | null>(null)
+  const [natural, setNatural] = useState<Size | null>(null)
+  const [boxSize, setBoxSize] = useState<Size | null>(null)
+  const [dragging, setDragging] = useState<FocalPoint | null>(null)
+  const [seenSrc, setSeenSrc] = useState(src)
+  if (seenSrc !== src) {
+    setSeenSrc(src)
+    setNatural(null)
+  }
+
+  useLayoutEffect(() => {
+    const el = boxRef.current
+    if (!el) return
+    const measure = () => setBoxSize({ width: el.clientWidth, height: el.clientHeight })
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => () => cleanupRef.current?.(), [])
+
+  const point = dragging ?? focalPoint.value
+  const imgRect = boxSize ? containedRect(boxSize, natural) : null
+
+  function pointFromClient(clientX: number, clientY: number): FocalPoint {
+    const el = boxRef.current
+    if (!el) return focalPoint.value
+    const rect = el.getBoundingClientRect()
+    const drawn = containedRect({ width: rect.width, height: rect.height }, natural)
+    const x = drawn.width > 0 ? ((clientX - rect.left - drawn.x) / drawn.width) * 100 : 50
+    const y = drawn.height > 0 ? ((clientY - rect.top - drawn.y) / drawn.height) * 100 : 50
+    return clampFocalPoint({ x, y })
+  }
+
+  function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || disabled || !!busy) return
+    event.preventDefault()
+    cleanupRef.current?.()
+    const target = event.currentTarget
+    const pointerId = event.pointerId
+    if (target.setPointerCapture) target.setPointerCapture(pointerId)
+    focalPoint.onStart?.()
+    const first = pointFromClient(event.clientX, event.clientY)
+    setDragging(first)
+    focalPoint.onChange(first)
+
+    const finish = (cancel: boolean) => {
+      cleanupRef.current = null
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      window.removeEventListener('keydown', onKey, true)
+      if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId)
+      setDragging(null)
+      focalPoint.onEnd?.(cancel)
+    }
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return
+      const next = pointFromClient(ev.clientX, ev.clientY)
+      setDragging(next)
+      focalPoint.onChange(next)
+    }
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return
+      const next = pointFromClient(ev.clientX, ev.clientY)
+      focalPoint.onChange(next)
+      finish(false)
+    }
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId === pointerId) finish(true)
+    }
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return
+      ev.preventDefault()
+      ev.stopImmediatePropagation()
+      finish(true)
+    }
+    cleanupRef.current = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      window.removeEventListener('keydown', onKey, true)
+      if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId)
+      setDragging(null)
+      focalPoint.onEnd?.(true)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+    window.addEventListener('keydown', onKey, true)
+  }
+
+  function onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (disabled || !!busy) return
+    const step = event.shiftKey ? 1 : 5
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      focalPoint.onChange(clampFocalPoint({ x: focalPoint.value.x - step, y: focalPoint.value.y }))
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      focalPoint.onChange(clampFocalPoint({ x: focalPoint.value.x + step, y: focalPoint.value.y }))
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      focalPoint.onChange(clampFocalPoint({ x: focalPoint.value.x, y: focalPoint.value.y - step }))
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      focalPoint.onChange(clampFocalPoint({ x: focalPoint.value.x, y: focalPoint.value.y + step }))
+    } else if (event.key === 'Home' || event.key === '0') {
+      event.preventDefault()
+      focalPoint.onChange({ x: 50, y: 50 })
+    }
+  }
+
+  const markerStyle = imgRect
+    ? { left: imgRect.x + (point.x / 100) * imgRect.width, top: imgRect.y + (point.y / 100) * imgRect.height }
+    : { left: `${point.x}%`, top: `${point.y}%` }
+
+  return (
+    <div
+      ref={boxRef}
+      data-focal-point-picker=""
+      tabIndex={disabled ? -1 : 0}
+      aria-label={t('inspector.focalPoint')}
+      title={t('inspector.focalPointHint')}
+      className="relative flex h-44 w-full cursor-crosshair touch-none select-none overflow-hidden rounded-control bg-sub focus-visible:outline-2 focus-visible:outline-brand"
+      style={CHECKERBOARD_STYLE}
+      onPointerDown={onPointerDown}
+      onDoubleClick={() => {
+        if (!disabled && !busy) focalPoint.onChange({ x: 50, y: 50 })
+      }}
+      onKeyDown={onKeyDown}
+    >
+      <img
+        src={src}
+        alt={t('inspector.currentImage')}
+        draggable={false}
+        className="pointer-events-none size-full object-contain"
+        onLoad={(event) => {
+          const el = event.currentTarget
+          if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+            setNatural({ width: el.naturalWidth, height: el.naturalHeight })
+          }
+        }}
+      />
+      <span
+        data-focal-point-marker=""
+        className="pointer-events-none absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-brand shadow-pop"
+        style={markerStyle}
+      />
+      <Button
+        variant="bare"
+        className="group absolute right-2 bottom-2 z-10 h-7 rounded-row bg-surface/90 px-2.5 text-caption font-medium text-ink shadow-pop hover:bg-surface"
+        aria-label={t('inspector.uploadImage')}
+        aria-busy={!!busy || undefined}
+        disabled={!!busy || disabled}
+        onPointerDown={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onClick={onUploadClick}
+      >
+        <span className="flex items-center gap-1.5 opacity-100">
+          <UploadIcon size="rail" />
+          {busy === 'upload'
+            ? t('inspector.uploading')
+            : busy === 'url'
+              ? t('inspector.loading')
+              : t('inspector.uploadImage')}
+        </span>
+      </Button>
+    </div>
+  )
+}
+
+/** The image popover: a URL field, a preview that uploads on click (or sets the focal point when
+ *  `focalPoint` is passed), and the caller's own settings under it. `onPick` gets a resolver that
+ *  uploads or checks the source, so the caller can note what the design looked like before the slow
+ *  part starts; whatever it throws is shown. */
 export function ImagePicker({
   canvasId,
   src,
   label,
   disabled = false,
   className,
+  open: controlledOpen,
+  onOpenChange,
+  focalPoint,
   onPick,
   onClear,
   children,
@@ -136,6 +428,9 @@ export function ImagePicker({
   label?: string
   disabled?: boolean
   className?: string
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  focalPoint?: FocalPointControl
   onPick: (resolve: () => Promise<string>) => Promise<void>
   /** offers Remove image while there is one */
   onClear?: () => void
@@ -145,7 +440,9 @@ export function ImagePicker({
   const title = label ?? t('inspector.image')
   const input = useRef<HTMLInputElement>(null)
   const urlId = useId()
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const open = controlledOpen ?? uncontrolledOpen
+  const setOpen = onOpenChange ?? setUncontrolledOpen
   const [busy, setBusy] = useState<'upload' | 'url' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState(src)
@@ -266,33 +563,39 @@ export function ImagePicker({
                 </Button>
               </div>
             </form>
-            <Button
-              variant="bare"
-              className="group relative flex h-44 w-full overflow-hidden rounded-control bg-sub p-0"
-              style={{
-                backgroundImage:
-                  'conic-gradient(var(--sub) 25%, var(--surface) 0 50%, var(--sub) 0 75%, var(--surface) 0)',
-                backgroundSize: '16px 16px',
-              }}
-              aria-label={t('inspector.uploadImage')}
-              aria-busy={!!busy || undefined}
-              disabled={!!busy || disabled}
-              onClick={() => input.current?.click()}
-            >
-              {src && <img src={src} alt={t('inspector.currentImage')} className="size-full object-contain" />}
-              <span
-                className={`absolute inset-0 flex items-center justify-center bg-ink/15 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${busy ? 'opacity-100' : 'opacity-0'}`}
+            {focalPoint && src ? (
+              <FocalPointPreview
+                src={src}
+                busy={busy}
+                disabled={disabled}
+                focalPoint={focalPoint}
+                onUploadClick={() => input.current?.click()}
+              />
+            ) : (
+              <Button
+                variant="bare"
+                className="group relative flex h-44 w-full overflow-hidden rounded-control bg-sub p-0"
+                style={CHECKERBOARD_STYLE}
+                aria-label={t('inspector.uploadImage')}
+                aria-busy={!!busy || undefined}
+                disabled={!!busy || disabled}
+                onClick={() => input.current?.click()}
               >
-                <span className="flex items-center gap-1.5 rounded-row bg-surface px-3 py-2 text-label font-medium text-ink shadow-pop">
-                  <UploadIcon size="rail" />
-                  {busy === 'upload'
-                    ? t('inspector.uploading')
-                    : busy === 'url'
-                      ? t('inspector.loading')
-                      : t('inspector.uploadImage')}
+                {src && <img src={src} alt={t('inspector.currentImage')} className="size-full object-contain" />}
+                <span
+                  className={`absolute inset-0 flex items-center justify-center bg-ink/15 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${busy ? 'opacity-100' : 'opacity-0'}`}
+                >
+                  <span className="flex items-center gap-1.5 rounded-row bg-surface px-3 py-2 text-label font-medium text-ink shadow-pop">
+                    <UploadIcon size="rail" />
+                    {busy === 'upload'
+                      ? t('inspector.uploading')
+                      : busy === 'url'
+                        ? t('inspector.loading')
+                        : t('inspector.uploadImage')}
+                  </span>
                 </span>
-              </span>
-            </Button>
+              </Button>
+            )}
             {onClear && src && (
               <Button
                 variant="bare"

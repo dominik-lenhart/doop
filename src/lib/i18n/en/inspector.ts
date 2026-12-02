@@ -214,6 +214,10 @@ export const inspector = {
   loading: 'Loading…',
   sizing: 'Sizing',
   imageSizing: 'Image sizing',
+  focalPoint: 'Focal point',
+  focalPointHint: 'Click or drag to set focal point',
+  resetFocalPoint: 'Reset focal point',
+  cropImage: 'Crop',
 
   // prototype interactions
   triggerClick: 'On click',

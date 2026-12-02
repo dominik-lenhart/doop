@@ -213,6 +213,10 @@ export const inspector: Catalog['inspector'] = {
   loading: 'Carregando…',
   sizing: 'Tamanho',
   imageSizing: 'Dimensionamento da imagem',
+  focalPoint: 'Ponto focal',
+  focalPointHint: 'Clique ou arraste para definir o ponto focal',
+  resetFocalPoint: 'Redefinir ponto focal',
+  cropImage: 'Recortar',
 
   // prototype interactions
   triggerClick: 'Ao clicar',

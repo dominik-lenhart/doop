@@ -27,7 +27,7 @@ import {
   probe,
   probeTarget,
 } from './hit'
-import { replaceImage } from './images'
+import { imageCropTarget, replaceImage, setCropEditing } from './images'
 import { inspect, rootFill } from './inspect'
 import { render } from './morph'
 import { editGeometry } from './move'
@@ -354,6 +354,11 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
   'doop:path-editing': (d) => {
     setPathEditing(d.selector || null)
     answer('doop:path-editing-result', d.reqId, {})
+  },
+  'doop:image-crop-target': (d) => answer('doop:image-crop-target-result', d.reqId, { hit: imageCropTarget(d) }),
+  'doop:crop-editing': (d) => {
+    setCropEditing(d.selector || null, d.kind)
+    answer('doop:crop-editing-result', d.reqId, {})
   },
   'doop:drawing-moving': (d) => {
     setMovingDrawing(d.selector || null)

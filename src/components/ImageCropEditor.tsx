@@ -1,0 +1,576 @@
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { createPortal } from 'react-dom'
+import type { Frame } from '../../shared/types'
+import type { ImageCropQuery } from '../frame-runtime/images'
+import { api, ApiError } from '../lib/api'
+import { queueDrawingSave } from '../lib/drawing'
+import { handleCursor, movesWidth, RESIZE_CORNERS, RESIZE_EDGES, type ResizeHandle } from '../lib/elementResize'
+import { derotateDelta, selectionBox } from '../lib/elementRotate'
+import { requestFrame, styleElement, styleGesture } from '../lib/frameBridge'
+import { gesture } from '../lib/gesture'
+import { recordUpdates } from '../lib/history'
+import { useT } from '../lib/i18n'
+import {
+  clampImagePan,
+  coverImageRect,
+  cropToShellPatch,
+  cropToStylePatch,
+  imageShellBox,
+  initialCropImageRect,
+  resizeCropBox,
+  resizeCropImage,
+  type Rect,
+  type Size,
+} from '../lib/imageCrop'
+import { isTypingTarget } from '../lib/keys'
+import { useStore } from '../lib/store'
+import { Pressable } from './ui/pressable'
+
+export interface ImageCropSource {
+  selector: string
+  kind: 'shell' | 'img' | 'background'
+  runtimeKind: 'img' | 'background'
+  src: string
+  rect: Rect
+  box: Size
+  rotation: number
+  borderRadius: string
+  opacity: number
+  natural: Size
+  initialBox: Rect
+  initialImage: Rect
+}
+
+const PROBE_TIMEOUT_MS = 3000
+const GRIP_SIZE = 'calc(8px / var(--zoom, 1))'
+const EDGE_HIT = 'calc(8px / var(--zoom, 1))'
+const CROP_BAR_LONG = 'calc(20px / var(--zoom, 1))'
+const CROP_BAR_THICK = 'calc(4px / var(--zoom, 1))'
+const HANDLE_CORNER_CLASS =
+  'pointer-events-auto absolute touch-none bg-white shadow-[0_0_0_calc(1.5px/var(--zoom,1))_var(--brand)]'
+
+function loadNaturalSize(src: string, fallback: Size): Promise<Size> {
+  return new Promise((resolve) => {
+    const img = new Image()
+    let settled = false
+    const finish = (size: Size) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      img.onload = null
+      img.onerror = null
+      resolve(size)
+    }
+    const timer = window.setTimeout(() => finish(fallback), PROBE_TIMEOUT_MS)
+    img.onload = () =>
+      finish(
+        img.naturalWidth > 0 && img.naturalHeight > 0
+          ? { width: img.naturalWidth, height: img.naturalHeight }
+          : fallback,
+      )
+    img.onerror = () => finish(fallback)
+    img.src = src
+    if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      finish({ width: img.naturalWidth, height: img.naturalHeight })
+    }
+  })
+}
+
+/** Query the live frame for an image crop target (at a double-click point or selector). */
+export async function loadImageCrop(frame: Frame, where: ImageCropQuery): Promise<ImageCropSource | null> {
+  const reply = await requestFrame(frame.id, 'doop:image-crop-target', where)
+  const hit = reply?.hit
+  if (!hit || !hit.src) return null
+
+  const shellBox = hit.kind === 'img' ? imageShellBox(frame.html, frame) : null
+  const kind: ImageCropSource['kind'] = shellBox ? 'shell' : hit.kind
+  const rect: Rect = shellBox ? { x: 0, y: 0, width: frame.width, height: frame.height } : hit.rect
+  const box: Size = shellBox ? { width: frame.width, height: frame.height } : hit.box
+  const rotation = shellBox ? 0 : hit.rotation
+  const natural =
+    hit.naturalWidth && hit.naturalHeight
+      ? { width: hit.naturalWidth, height: hit.naturalHeight }
+      : await loadNaturalSize(hit.src, box)
+  const initialBox: Rect = { x: 0, y: 0, width: box.width, height: box.height }
+  const initialImage = initialCropImageRect({
+    kind,
+    box,
+    natural,
+    size: hit.size,
+    repeat: hit.repeat,
+    position: hit.position,
+    viewBox: hit.viewBox,
+    shellBox,
+  })
+  return {
+    selector: hit.selector,
+    kind,
+    runtimeKind: hit.kind,
+    src: hit.src,
+    rect,
+    box,
+    rotation,
+    borderRadius: hit.borderRadius,
+    opacity: hit.opacity,
+    natural,
+    initialBox,
+    initialImage,
+  }
+}
+
+async function saveShellCrop(frame: Frame, box: Rect, image: Rect, errorText: string): Promise<void> {
+  await queueDrawingSave(async () => {
+    const state = useStore.getState()
+    const canvas = state.canvas?.id === frame.canvasId ? state.canvas : await api.getCanvas(frame.canvasId)
+    const latest = canvas.frames.find((f) => f.id === frame.id)
+    if (!latest || latest.locked || latest.hidden) return
+    const patch = cropToShellPatch(latest, box, image)
+    let saved: Frame
+    try {
+      saved = await api.updateFrame(latest.id, patch, latest.updatedAt)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        const remote = error.body.frame as Frame | undefined
+        const current = useStore.getState()
+        const local = current.canvas?.frames.find((f) => f.id === frame.id)
+        if (
+          current.canvas?.id === frame.canvasId &&
+          remote?.id === frame.id &&
+          remote.canvasId === frame.canvasId &&
+          local &&
+          remote.updatedAt > local.updatedAt
+        )
+          current.upsertFrame(remote)
+      }
+      throw error
+    }
+    if (useStore.getState().canvas?.id === frame.canvasId) {
+      const current = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
+      if (current && current.updatedAt <= saved.updatedAt) useStore.getState().upsertFrame(saved)
+      recordUpdates([{ frameId: latest.id, before: latest, after: patch }])
+    }
+  }, errorText)
+}
+
+function handlePos(handle: ResizeHandle): { left: string; top: string } {
+  return {
+    left: handle.includes('w') ? '0%' : handle.includes('e') ? '100%' : '50%',
+    top: handle.includes('n') ? '0%' : handle.includes('s') ? '100%' : '50%',
+  }
+}
+
+/** Interactive Figma-style crop overlay: full picture faded around the box,
+ *  drag to pan, handles to resize/crop, Enter or click outside applies as one
+ *  undo step, Esc cancels. */
+export function ImageCropEditor({
+  frame,
+  initial,
+  onClose,
+}: {
+  frame: Frame
+  initial: ImageCropSource
+  onClose: () => void
+}) {
+  const t = useT()
+  const [boxRect, setBoxRect] = useState<Rect>(initial.initialBox)
+  const [imageRect, setImageRect] = useState<Rect>(initial.initialImage)
+  const [activeDrag, setActiveDrag] = useState<'pan' | 'image' | 'box' | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  const boxRef = useRef(boxRect)
+  const imageRef = useRef(imageRect)
+  const dirtyRef = useRef(false)
+  const closedRef = useRef(false)
+  const cleanupDragRef = useRef<(() => void) | null>(null)
+
+  const stage = document.querySelector<HTMLElement>('.stage')
+  const screenTurn = initial.rotation + (frame.rotation ?? 0)
+
+  const updateCrop = useCallback((nextBox: Rect, nextImage: Rect) => {
+    boxRef.current = nextBox
+    imageRef.current = nextImage
+    dirtyRef.current = true
+    setBoxRect(nextBox)
+    setImageRect(nextImage)
+  }, [])
+
+  const cancelAndClose = useCallback(() => {
+    if (closedRef.current) return
+    closedRef.current = true
+    cleanupDragRef.current?.()
+    cleanupDragRef.current = null
+    onClose()
+  }, [onClose])
+
+  const applyAndClose = useCallback(async () => {
+    if (closedRef.current) return
+    closedRef.current = true
+    cleanupDragRef.current?.()
+    cleanupDragRef.current = null
+    if (!dirtyRef.current) {
+      onClose()
+      return
+    }
+    setSaving(true)
+    try {
+      if (initial.kind === 'shell') {
+        await saveShellCrop(frame, boxRef.current, imageRef.current, t('stage.cropSaveFailed'))
+      } else {
+        const patch = cropToStylePatch(
+          initial.kind,
+          { width: boxRef.current.width, height: boxRef.current.height },
+          imageRef.current,
+          initial.natural,
+        )
+        await styleGesture(frame.id, initial.selector, 'begin')
+        await styleElement(frame.id, initial.selector, patch)
+        await styleGesture(frame.id, initial.selector, 'commit')
+      }
+    } catch (err) {
+      console.error(err)
+      useStore.getState().pushNotice(t('stage.cropSaveFailed'))
+    } finally {
+      await requestFrame(frame.id, 'doop:crop-editing', { selector: null })
+      onClose()
+    }
+  }, [frame, initial, onClose, t])
+
+  useEffect(() => {
+    void requestFrame(frame.id, 'doop:crop-editing', { selector: initial.selector, kind: initial.runtimeKind })
+    return () => {
+      cleanupDragRef.current?.()
+      cleanupDragRef.current = null
+      void requestFrame(frame.id, 'doop:crop-editing', { selector: null })
+    }
+  }, [frame.id, initial.selector, initial.runtimeKind])
+
+  useEffect(() => {
+    const page = useStore.getState().activePageId
+    const unsubscribe = useStore.subscribe((state) => {
+      const current = state.canvas?.frames.find((f) => f.id === frame.id)
+      if (
+        state.canvas?.id !== frame.canvasId ||
+        state.activePageId !== page ||
+        state.tool !== 'select' ||
+        !current ||
+        current.locked ||
+        current.hidden
+      ) {
+        cancelAndClose()
+      }
+    })
+    const onOutsidePointerDown = (event: PointerEvent) => {
+      if (
+        event.button !== 0 ||
+        useStore.getState().panMode ||
+        (event.target as Element | null)?.closest('[data-crop-editor]')
+      ) {
+        return
+      }
+      void applyAndClose()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || isTypingTarget(event.target)) return
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        void applyAndClose()
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        cancelAndClose()
+      }
+    }
+    window.addEventListener('pointerdown', onOutsidePointerDown, true)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      unsubscribe()
+      window.removeEventListener('pointerdown', onOutsidePointerDown, true)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [frame.id, frame.canvasId, applyAndClose, cancelAndClose])
+
+  function startDrag(event: ReactPointerEvent, mode: 'pan' | 'image' | 'box', handle?: ResizeHandle) {
+    if (
+      saving ||
+      closedRef.current ||
+      event.button !== 0 ||
+      !event.isPrimary ||
+      gesture.pinching ||
+      useStore.getState().panMode
+    ) {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    cleanupDragRef.current?.()
+    const target = event.currentTarget
+    const pointerId = event.pointerId
+    if (target.setPointerCapture) target.setPointerCapture(pointerId)
+    const startX = event.clientX
+    const startY = event.clientY
+    const startBox = boxRef.current
+    const startImage = imageRef.current
+    setActiveDrag(mode)
+
+    const stop = () => {
+      cleanupDragRef.current = null
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      target.removeEventListener('lostpointercapture', onCancel)
+      if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId)
+      setActiveDrag(null)
+    }
+
+    const applyMove = (ev: PointerEvent) => {
+      const zoom = useStore.getState().viewport.zoom
+      const delta = derotateDelta({ dx: (ev.clientX - startX) / zoom, dy: (ev.clientY - startY) / zoom }, screenTurn)
+      if (mode === 'pan') {
+        const nextImage = clampImagePan(
+          { ...startImage, x: startImage.x + delta.dx, y: startImage.y + delta.dy },
+          startBox,
+        )
+        updateCrop(startBox, nextImage)
+      } else if (mode === 'image' && handle) {
+        const nextImage = resizeCropImage(handle, startImage, startBox, initial.natural, delta, {
+          fromCenter: ev.altKey,
+        })
+        updateCrop(startBox, nextImage)
+      } else if (mode === 'box' && handle) {
+        const nextBox = resizeCropBox(handle, startBox, startImage, delta)
+        updateCrop(nextBox, startImage)
+      }
+    }
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return
+      if (gesture.pinching) {
+        stop()
+        return
+      }
+      applyMove(ev)
+    }
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return
+      if (!gesture.pinching) applyMove(ev)
+      stop()
+    }
+    const onCancel = (ev: Event) => {
+      if (ev instanceof PointerEvent && ev.pointerId !== pointerId) return
+      stop()
+    }
+
+    cleanupDragRef.current = stop
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+    target.addEventListener('lostpointercapture', onCancel)
+  }
+
+  function resetCrop() {
+    if (saving) return
+    const nextBox = initial.initialBox
+    const nextImage = coverImageRect({ width: nextBox.width, height: nextBox.height }, initial.natural)
+    updateCrop(nextBox, nextImage)
+  }
+
+  const place = selectionBox(initial.rect, initial.rotation, initial.box)
+
+  return (
+    <>
+      <div data-crop-editor="" className="pointer-events-none absolute z-[10]" style={place}>
+        {/* Faded full picture visible outside the crop box */}
+        <div
+          data-crop-faded=""
+          className="pointer-events-auto absolute touch-none select-none cursor-grab active:cursor-grabbing"
+          style={{
+            left: imageRect.x,
+            top: imageRect.y,
+            width: imageRect.width,
+            height: imageRect.height,
+          }}
+          onPointerDown={(e) => startDrag(e, 'pan')}
+        >
+          <img
+            src={initial.src}
+            alt=""
+            draggable={false}
+            className="pointer-events-none block size-full max-w-none select-none"
+            style={{ opacity: 0.35 * initial.opacity }}
+          />
+          <div
+            className="pointer-events-none absolute inset-0 shadow-[inset_0_0_0_calc(1px/var(--zoom,1))_var(--brand)]"
+            style={{ opacity: 0.55 }}
+          />
+        </div>
+
+        {/* Clipped active crop box showing the visible portion at full opacity */}
+        <div
+          data-crop-box=""
+          className="pointer-events-auto absolute touch-none select-none overflow-hidden cursor-grab active:cursor-grabbing"
+          style={{
+            left: boxRect.x,
+            top: boxRect.y,
+            width: boxRect.width,
+            height: boxRect.height,
+            borderRadius: initial.borderRadius,
+          }}
+          onPointerDown={(e) => startDrag(e, 'pan')}
+        >
+          <img
+            src={initial.src}
+            alt=""
+            draggable={false}
+            className="pointer-events-none absolute block max-w-none select-none"
+            style={{
+              left: imageRect.x - boxRect.x,
+              top: imageRect.y - boxRect.y,
+              width: imageRect.width,
+              height: imageRect.height,
+              opacity: initial.opacity,
+            }}
+          />
+          {activeDrag && (
+            <div className="pointer-events-none absolute inset-0" data-crop-grid="">
+              <div className="absolute inset-x-0 top-1/3 h-px bg-white/60 shadow-pop" />
+              <div className="absolute inset-x-0 top-2/3 h-px bg-white/60 shadow-pop" />
+              <div className="absolute inset-y-0 left-1/3 w-px bg-white/60 shadow-pop" />
+              <div className="absolute inset-y-0 left-2/3 w-px bg-white/60 shadow-pop" />
+            </div>
+          )}
+        </div>
+
+        {/* Crisp border around the visible crop box */}
+        <div
+          className="pointer-events-none absolute shadow-[inset_0_0_0_calc(1.5px/var(--zoom,1))_var(--brand)]"
+          style={{
+            left: boxRect.x,
+            top: boxRect.y,
+            width: boxRect.width,
+            height: boxRect.height,
+            borderRadius: initial.borderRadius,
+          }}
+        />
+
+        {/* Standalone image shell: edge crop bars to resize the crop box itself */}
+        {initial.kind === 'shell' && (
+          <div
+            className="pointer-events-none absolute"
+            style={{ left: boxRect.x, top: boxRect.y, width: boxRect.width, height: boxRect.height }}
+          >
+            {RESIZE_EDGES.map((handle) => {
+              const horizontal = !movesWidth(handle)
+              const pos = handlePos(handle)
+              return (
+                <div
+                  key={handle}
+                  data-crop-box-handle={handle}
+                  aria-label={t('stage.cropBoxHandle')}
+                  className="pointer-events-auto absolute touch-none rounded-full bg-ink shadow-[0_0_0_calc(1px/var(--zoom,1))_white]"
+                  style={{
+                    left: pos.left,
+                    top: pos.top,
+                    width: horizontal ? CROP_BAR_LONG : CROP_BAR_THICK,
+                    height: horizontal ? CROP_BAR_THICK : CROP_BAR_LONG,
+                    transform: 'translate(-50%, -50%)',
+                    cursor: handleCursor(handle),
+                  }}
+                  onPointerDown={(e) => startDrag(e, 'box', handle)}
+                />
+              )
+            })}
+          </div>
+        )}
+
+        {/* Full-image handles: scale the picture proportionally (zoom in/out) */}
+        <div
+          className="pointer-events-none absolute"
+          style={{ left: imageRect.x, top: imageRect.y, width: imageRect.width, height: imageRect.height }}
+        >
+          {initial.kind !== 'shell' &&
+            RESIZE_EDGES.map((handle) => {
+              const horizontal = !movesWidth(handle)
+              const pos = handlePos(handle)
+              return (
+                <div
+                  key={handle}
+                  data-crop-image-handle={handle}
+                  aria-label={t('stage.cropImageHandle')}
+                  className="pointer-events-auto absolute touch-none"
+                  style={{
+                    left: pos.left,
+                    top: pos.top,
+                    width: horizontal ? '100%' : EDGE_HIT,
+                    height: horizontal ? EDGE_HIT : '100%',
+                    transform: 'translate(-50%, -50%)',
+                    cursor: handleCursor(handle),
+                  }}
+                  onPointerDown={(e) => startDrag(e, 'image', handle)}
+                />
+              )
+            })}
+          {RESIZE_CORNERS.map((handle) => {
+            const pos = handlePos(handle)
+            return (
+              <div
+                key={handle}
+                data-crop-image-handle={handle}
+                aria-label={t('stage.cropImageHandle')}
+                className={HANDLE_CORNER_CLASS}
+                style={{
+                  left: pos.left,
+                  top: pos.top,
+                  width: GRIP_SIZE,
+                  height: GRIP_SIZE,
+                  transform: 'translate(-50%, -50%)',
+                  cursor: handleCursor(handle),
+                }}
+                onPointerDown={(e) => startDrag(e, 'image', handle)}
+              />
+            )
+          })}
+        </div>
+      </div>
+
+      {stage &&
+        createPortal(
+          <div
+            data-crop-editor=""
+            className="absolute bottom-24 left-1/2 z-40 flex max-w-[90%] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-control border border-line bg-surface px-3 py-2 text-label text-ink shadow-pop"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <span>{saving ? t('stage.saving') : t('stage.cropHint')}</span>
+            <Pressable
+              layout="inline"
+              focus="ring"
+              disabled={saving}
+              className="text-ink-soft disabled:opacity-40"
+              onClick={resetCrop}
+            >
+              {t('stage.cropReset')}
+            </Pressable>
+            <Pressable
+              layout="inline"
+              focus="ring"
+              disabled={saving}
+              className="text-ink-soft disabled:opacity-40"
+              onClick={cancelAndClose}
+            >
+              {t('stage.cropCancel')}
+            </Pressable>
+            <Pressable
+              layout="inline"
+              focus="ring"
+              disabled={saving}
+              className="font-semibold text-brand disabled:opacity-40"
+              onClick={() => void applyAndClose()}
+            >
+              {t('stage.done')}
+            </Pressable>
+          </div>,
+          stage,
+        )}
+    </>
+  )
+}

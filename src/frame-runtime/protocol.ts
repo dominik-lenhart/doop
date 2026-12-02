@@ -31,6 +31,7 @@ import type {
 import type { DropTarget, FlowPlacement } from '../lib/layers'
 import type { TextFormatCommand, TextFormatState } from '../lib/richText'
 import type { DrawingHit, HitInfo, HoverHit } from './hit'
+import type { ImageCropQuery, ImageCropTarget } from './images'
 import type { PathInfo, PathQuery } from './paths'
 import type { Rect, Size } from './types'
 
@@ -114,6 +115,10 @@ export interface FrameRequests {
   'doop:path': { send: PathQuery; reply: { hit: PathInfo | null } }
   /** the path editor draws its own copy: the original stays laid out, unpainted (null: painted again) */
   'doop:path-editing': { send: { selector: string | null }; reply: NoFields }
+  /** the image crop target at a selector or under a double-click point */
+  'doop:image-crop-target': { send: ImageCropQuery; reply: { hit: ImageCropTarget | null } }
+  /** the crop editor draws its own copy: hide the underlying image/background while cropping */
+  'doop:crop-editing': { send: { selector: string | null; kind?: 'img' | 'background' }; reply: NoFields }
   'doop:drawing-moving': { send: { selector: string | null }; reply: NoFields }
   'doop:hover': { send: { x: number; y: number } & Picked; reply: { hit: HoverHit | null } }
   'doop:measure': {
