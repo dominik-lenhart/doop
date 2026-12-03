@@ -2095,7 +2095,6 @@ export const FrameView = memo(function FrameView({
      frame, which an open edit blocks. The iframe is told to leave edit mode
      too, so this is a sync with it rather than a state reset. */
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- exitEdit syncs the iframe's edit mode
     if (editing && tool !== 'select') exitEdit()
   }, [tool]) // oxlint-disable-line react-hooks/exhaustive-deps
 
@@ -2167,13 +2166,11 @@ export const FrameView = memo(function FrameView({
      store and the iframe has to be told, so this is a sync with an external
      system rather than derived state. */
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- exitEdit syncs the iframe's edit mode
     if (!selected && editing) exitEdit()
   }, [selected]) // oxlint-disable-line react-hooks/exhaustive-deps
   /* so does a lock arriving from a collaborator (or an agent) mid-session:
      what was typed so far is flushed by the exit, nothing more lands */
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- exitEdit syncs the iframe's edit mode
     if ((frame.locked || readOnly) && editing) exitEdit()
   }, [frame.locked, readOnly]) // oxlint-disable-line react-hooks/exhaustive-deps
 
