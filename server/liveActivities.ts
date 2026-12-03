@@ -33,7 +33,7 @@ liveActivitiesRouter.get('/config', (_req, res) => res.json({ enabled: apnsConfi
 const starter = z.object({
   token: z.string().regex(/^[a-f0-9]{32,512}$/),
   environment: z.enum(['sandbox', 'production']),
-  origin: z.string().url().max(200),
+  origin: z.url().max(200),
 })
 /** A push-to-start token: lets the server open an activity for any canvas the
  *  user belongs to. Refreshed on every app launch; retired after 30 days. */

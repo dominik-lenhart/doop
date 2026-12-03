@@ -18,12 +18,16 @@ export const models: Catalog['models'] = {
   chatgptShort: 'Sua assinatura do ChatGPT',
   chatgptSignedOut: 'Desconectado — a OpenAI encerrou este login. Reconecte para usar de novo.',
   reconnect: 'Reconectar',
+  mistralSubName: 'Le Chat (Mistral)',
+  mistralSubShort: 'Sua assinatura da Mistral — sem chave de API',
+  mistralSubSignedOut: 'Desconectado — a Mistral encerrou este login. Reconecte para usar de novo.',
   openaiKeyShort: 'Pague por token',
   openrouterKeyShort: 'Kimi, Qwen, GLM, DeepSeek e mais',
   geminiKeyShort: 'Gemini, mais imagens com Nano Banana',
   deepseekKeyShort: 'DeepSeek V4, com a sua própria chave',
   kimiKeyShort: 'Kimi K3, com a sua própria chave',
   kimiCodeShort: 'Sua assinatura do Kimi, com uma chave do Kimi Code',
+  mistralKeyShort: 'Mistral Large 4, com a sua própria chave',
   claudeKeyShort: 'Pague por token, roda no servidor do Doop',
   claudePlanShort: 'Sua assinatura do Claude, neste computador',
   /* de um app de desktop que também roda na chave de API ou no provedor do Claude Code */
@@ -94,6 +98,8 @@ export const models: Catalog['models'] = {
   kimiKeyTitle: 'Chave de API do Kimi',
   kimiCodeTitle: 'Plano Kimi Code',
   kimiCodePlaceholder: 'Chave do console do Kimi Code',
+  mistralKeyTitle: 'Chave de API da Mistral',
+  mistralKeyPlaceholder: 'Chave do console da Mistral (La Plateforme)',
   claudeKeyTitle: 'Chave de API do Claude',
 
   /* LocalClaude */

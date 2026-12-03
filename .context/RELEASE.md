@@ -176,8 +176,9 @@ and invokes `claude_add_extension` to open Claude's installer. Native installati
 requires a desktop release; the online link ships with the web app. Manual downloads
 remain a collapsed fallback for older shells and local browser sessions.
 OAuth requests for consent open `/oauth/consent`. The approval screen resolves the client
-from a code bound to the signed-in account; `/api/mcp-consent/:code` handles approval and
-denial through better-auth. This also supports other MCP clients that request consent.
+from the authorize request in its own query, signed by the server; `/api/mcp-consent` handles
+approval and denial through better-auth, for the signed-in account. This also supports other
+MCP clients that request consent.
 
 `tests/claudeExtension.server.test.ts` extracts the actual archive outside the repository and checks
 tools, resources, OAuth and reconnecting against a fresh Doop server. Before releasing,

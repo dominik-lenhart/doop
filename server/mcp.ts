@@ -12,7 +12,6 @@ import { normalizePageBackground } from '../shared/pageBackground.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { Request, Response } from 'express'
-import { fromNodeHeaders } from 'better-auth/node'
 import { z } from 'zod'
 import { store } from './store.ts'
 import { composedHtml, stampRender } from './frameCompose.ts'
@@ -28,8 +27,9 @@ import { canvasRole } from './access.ts'
 import { roleAllows, type CanvasRole } from '../shared/canvasRole.ts'
 import { isAgentKeySecret, verifyAgentKey } from './agentKeys.ts'
 import { touchMcpToken } from './mcpConnections.ts'
+import { MCP_SCOPES, mcpGrant } from './mcpOAuth.ts'
 import * as workspaces from './workspaces.ts'
-import { auth, getUserName, isBanned } from './auth.ts'
+import { getUserName, isBanned } from './auth.ts'
 import { capture, captureThrottled } from './analytics.ts'
 import { captureFeature } from './featureEvents.ts'
 import { inspectFrame, renderFrame } from './screenshot.ts'
@@ -149,6 +149,7 @@ const REVIEW_NUDGE =
 import type { Actor, Frame } from '../shared/types.ts'
 import { loadToolTargets } from './toolLoads.ts'
 import { registerWebhookTools } from './mcpWebhooks.ts'
+import { rateLimiter } from './rateLimit.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /** Reaches agents whose session predates set_status (or who skipped the guide). */
@@ -297,22 +298,19 @@ function attachPreview<T extends { content: unknown[] }>(
 /* Per-connecting-user rate limits, each overridable by environment variable
    for self-hosted instances that want a looser cap (see .env.example). The
    defaults are the conservative values that suit the hosted service. */
-const uploadHits = new Map<string, number[]>()
 const UPLOADS_PER_MIN = env.MCP_UPLOADS_PER_MIN
+const uploads = rateLimiter({ limit: UPLOADS_PER_MIN, windowMs: 60_000 })
 
 /* photo search burns the shared Pexels quota (200 req/hour on the free tier) */
-const searchHits = new Map<string, number[]>()
-const SEARCHES_PER_MIN = env.MCP_SEARCHES_PER_MIN
+const searches = rateLimiter({ limit: env.MCP_SEARCHES_PER_MIN, windowMs: 60_000 })
 
 /* generation spends the payer's subscription quota or money — keep a burst
    of retries from draining it */
-const generateHits = new Map<string, number[]>()
-const GENERATIONS_PER_MIN = env.MCP_GENERATIONS_PER_MIN
+const generations = rateLimiter({ limit: env.MCP_GENERATIONS_PER_MIN, windowMs: 60_000 })
 
 /* importing writes a potentially large HTML frame, so keep it at the same
    conservative per-user rate as the browser UI's import endpoint */
-const importHits = new Map<string, number[]>()
-const IMPORTS_PER_MIN = env.MCP_IMPORTS_PER_MIN
+const imports = rateLimiter({ limit: env.MCP_IMPORTS_PER_MIN, windowMs: 60_000 })
 
 const agentName = z
   .string()
@@ -489,12 +487,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     },
     async ({ query, count, canvas_id, agent_name }) => {
       if (!inspirationSearchEnabled()) return text({ ok: true, results: [], note: INSPIRATION_UNAVAILABLE_NOTE })
-      const now = Date.now()
-      const limitKey = ownerId ?? agent_name
-      const hits = (searchHits.get(limitKey) ?? []).filter((t) => now - t < 60_000)
-      if (hits.length >= SEARCHES_PER_MIN) return err('search rate limit — wait a minute')
-      hits.push(now)
-      searchHits.set(limitKey, hits)
+      if (!searches.take(ownerId ?? agent_name)) return err('search rate limit — wait a minute')
       try {
         const results = await searchInspiration(query, count ?? 4)
         if (results.length === 0)
@@ -1561,14 +1554,9 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
   /* one rate window with upload_asset: both write files to storage */
   function takeUploadSlot(limitKey: string): string | null {
     const now = Date.now()
-    const hits = (uploadHits.get(limitKey) ?? []).filter((t) => now - t < 60_000)
-    if (hits.length >= UPLOADS_PER_MIN) {
-      const retryIn = Math.max(1, Math.ceil((hits[0]! + 60_000 - now) / 1000))
-      return `upload rate limit: at most ${UPLOADS_PER_MIN} uploads a minute per account. Retry in ${retryIn}s, one upload at a time.`
-    }
-    hits.push(now)
-    uploadHits.set(limitKey, hits)
-    return null
+    if (uploads.take(limitKey, now)) return null
+    const retryIn = Math.max(1, Math.ceil(uploads.retryAfter(limitKey, now) / 1000))
+    return `upload rate limit: at most ${UPLOADS_PER_MIN} uploads a minute per account. Retry in ${retryIn}s, one upload at a time.`
   }
 
   server.registerTool(
@@ -1637,12 +1625,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     },
     async ({ prompt, aspect, quality, canvas_id, agent_name }) => {
       if (!canvasFor(canvas_id, 'edit')) return noCanvas(canvas_id)
-      const now = Date.now()
-      const limitKey = ownerId ?? agent_name
-      const hits = (generateHits.get(limitKey) ?? []).filter((t) => now - t < 60_000)
-      if (hits.length >= GENERATIONS_PER_MIN) return err('image generation rate limit — wait a minute')
-      hits.push(now)
-      generateHits.set(limitKey, hits)
+      if (!generations.take(ownerId ?? agent_name)) return err('image generation rate limit — wait a minute')
       try {
         const image = await imageGen.generateImage(ownerId, { prompt, aspect, quality })
         const asset = await assets.createAsset(image.buf, { canvasId: canvas_id, ownerId, uploadedBy: agent_name })
@@ -1704,12 +1687,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         return err(
           'photo search is not configured on this server (PEXELS_API_KEY is not set) — draw the visual as inline SVG/CSS instead, or ask your human for an image to upload',
         )
-      const now = Date.now()
-      const limitKey = ownerId ?? agent_name
-      const hits = (searchHits.get(limitKey) ?? []).filter((t) => now - t < 60_000)
-      if (hits.length >= SEARCHES_PER_MIN) return err('search rate limit — wait a minute')
-      hits.push(now)
-      searchHits.set(limitKey, hits)
+      if (!searches.take(ownerId ?? agent_name)) return err('search rate limit — wait a minute')
       try {
         const photos = await imageSearch.searchPhotos(query, { orientation, count })
         if (photos.length === 0)
@@ -1829,12 +1807,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ query, count, canvas_id, agent_name }) => {
-      const now = Date.now()
-      const limitKey = ownerId ?? agent_name
-      const hits = (searchHits.get(limitKey) ?? []).filter((t) => now - t < 60_000)
-      if (hits.length >= SEARCHES_PER_MIN) return err('search rate limit — wait a minute')
-      hits.push(now)
-      searchHits.set(limitKey, hits)
+      if (!searches.take(ownerId ?? agent_name)) return err('search rate limit — wait a minute')
       try {
         const { brands, vector } = await imageSearch.lookupLogos(query, count)
         if (brands.length === 0 && vector.length === 0)
@@ -1892,12 +1865,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     },
     async ({ url, agent_name }) => {
-      const now = Date.now()
-      const limitKey = ownerId ?? agent_name
-      const hits = (searchHits.get(limitKey) ?? []).filter((t) => now - t < 60_000)
-      if (hits.length >= SEARCHES_PER_MIN) return err('rate limit — wait a minute')
-      hits.push(now)
-      searchHits.set(limitKey, hits)
+      if (!searches.take(ownerId ?? agent_name)) return err('rate limit — wait a minute')
       try {
         const site = await viewWebsite(url)
         const result = {
@@ -1946,12 +1914,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       } catch (e) {
         return err(e instanceof Error ? e.message : 'invalid webpage URL')
       }
-      const now = Date.now()
-      const limitKey = ownerId ?? agent_name
-      const hits = (importHits.get(limitKey) ?? []).filter((t) => now - t < 60_000)
-      if (hits.length >= IMPORTS_PER_MIN) return err('webpage import rate limit — wait a minute')
-      hits.push(now)
-      importHits.set(limitKey, hits)
+      if (!imports.take(ownerId ?? agent_name)) return err('webpage import rate limit — wait a minute')
       try {
         const actor = actorFrom(agent_name)
         const { imported, frame } = await createImportedWebpageFrame({
@@ -2015,14 +1978,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
     withFeedback,
     withStatusNudge,
     frameSummary,
-    takeImportSlot: (key) => {
-      const now = Date.now()
-      const hits = (importHits.get(key) ?? []).filter((t) => now - t < 60_000)
-      if (hits.length >= IMPORTS_PER_MIN) return false
-      hits.push(now)
-      importHits.set(key, hits)
-      return true
-    },
+    takeImportSlot: (key) => imports.take(key),
   }
   for (const extension of extensions) extension.registerMcpTools?.(server, extensionHelpers)
 
@@ -2146,7 +2102,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       inputSchema: {
         frame_id: z.string(),
         scale: z
-          .union([z.literal(1), z.literal(2)])
+          .literal([1, 2])
           .optional()
           .describe('Device scale factor: 1 (default) or 2 for a retina-resolution image'),
         agent_name: agentName.optional(),
@@ -2431,8 +2387,6 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
 }
 
 /** Stateless streamable-HTTP MCP endpoint. */
-/* what the protected-resource document advertises; ChatGPT requests exactly these */
-const MCP_SCOPES = ['openid', 'profile', 'email', 'offline_access']
 
 const ANONYMOUS_METHODS = new Set(['ping', 'resources/list', 'resources/read'])
 
@@ -2482,12 +2436,13 @@ function rememberClientName(bearer: string, name: unknown) {
 async function oauthClientName(clientId: string): Promise<string | undefined> {
   if (oauthClientNames.has(clientId)) return oauthClientNames.get(clientId)
   const [app] = await db
-    .select({ name: authSchema.oauthApplication.name })
-    .from(authSchema.oauthApplication)
-    .where(eq(authSchema.oauthApplication.clientId, clientId))
+    .select({ name: authSchema.oauthClient.name })
+    .from(authSchema.oauthClient)
+    .where(eq(authSchema.oauthClient.clientId, clientId))
+  const name = app?.name ?? undefined
   if (oauthClientNames.size >= MAX_REMEMBERED_CLIENTS) oauthClientNames.clear()
-  oauthClientNames.set(clientId, app?.name)
-  return app?.name
+  oauthClientNames.set(clientId, name)
+  return name
 }
 
 export async function handleMcpRequest(req: Request, res: Response) {
@@ -2521,11 +2476,9 @@ export async function handleMcpRequest(req: Request, res: Response) {
   } else {
     /* OAuth gate: the 401 + WWW-Authenticate header is what triggers the
        browser approval flow in MCP clients (RFC 9728 discovery). */
-    const token = await auth.api.getMcpSession({ headers: fromNodeHeaders(req.headers) }).catch(() => null)
-    /* the row the plugin read carries its id, which its type leaves out */
-    const tokenId = (token as { id?: unknown } | null)?.id
-    if (typeof tokenId === 'string') touchMcpToken(tokenId)
-    session = token
+    const grant = bearer ? await mcpGrant(bearer).catch(() => null) : null
+    if (grant) touchMcpToken(grant.id)
+    session = grant
   }
   /* ChatGPT re-fetches a rendered card's component template (resources/read)
      without a usable token — after a token rotation, or when an old chat is

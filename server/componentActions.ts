@@ -1,4 +1,5 @@
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { findInComparable } from '../shared/attrAngles.ts'
 import { canvasPages, COMPONENTS_PAGE } from '../shared/pages.ts'
 import {
   MAX_COMPONENTS,
@@ -407,11 +408,23 @@ export type FrameEdit =
 export function editFrameHtml(frame: Frame, find: string, replace: string): FrameEdit {
   const compact = compactFrameHtml(frame)
   const composed = composedHtml(frame.canvasId, frame.html)
-  for (const form of new Set([compact, frame.html, composed])) {
+  const forms = new Set([compact, frame.html, composed])
+  for (const form of forms) {
     const count = form.split(find).length - 1
     if (count > 1) return { problem: 'ambiguous', count }
     if (count === 0) continue
     const html = form.replace(find, () => replace)
+    const lost = form === composed && sourceHtml(frame.canvasId, html) === sourceHtml(frame.canvasId, form)
+    return lost && find !== replace ? { problem: 'supplied' } : { html }
+  }
+  /* not there as written: the text may hold `<` and `>` in an attribute value where the frame
+     holds `&lt;` and `&gt;` (copied before the markup was serialized again, or typed as the
+     class is written in code). The same markup, so it is found (shared/attrAngles.ts) */
+  for (const form of forms) {
+    const found = findInComparable(form, find)
+    if (!found) continue
+    if (found.count > 1) return { problem: 'ambiguous', count: found.count }
+    const html = form.slice(0, found.start) + replace + form.slice(found.end)
     const lost = form === composed && sourceHtml(frame.canvasId, html) === sourceHtml(frame.canvasId, form)
     return lost && find !== replace ? { problem: 'supplied' } : { html }
   }

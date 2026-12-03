@@ -404,6 +404,7 @@ export const FrameView = memo(function FrameView({
   const hoverAnswered = useRef<{ x: number; y: number } | null>(null)
   const sentCursor = useRef<string | null>(null)
   const syncCursorRef = useRef(() => {})
+  // oxlint-disable-next-line react/refs -- the latest sync, for listeners and observers attached once
   syncCursorRef.current = () => {
     const surface = surfaceRef.current
     const win = iframeRef.current?.contentWindow
@@ -664,6 +665,7 @@ export const FrameView = memo(function FrameView({
     /* the local frames standing in for the copies at the origin while ⌥ is
        held: store-only, never saved and never broadcast */
     const tempCopies: string[] = []
+    // oxlint-disable-next-line react/purity -- startDrag runs on a pointer press, never during render
     const dupTag = Math.random().toString(36).slice(2)
     const removeTempCopies = () => {
       for (const id of tempCopies.splice(0)) {
@@ -1207,6 +1209,7 @@ export const FrameView = memo(function FrameView({
     density: FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY ? layoutZoom : 1,
   }
   const wheelFrameRef = useRef(wheelFrame)
+  // oxlint-disable-next-line react/refs -- the latest box, for the wheel listener attached once
   wheelFrameRef.current = wheelFrame
   useEffect(() => {
     /* a key pressed while the focus sits in this frame's document: replay
@@ -1473,6 +1476,7 @@ export const FrameView = memo(function FrameView({
   function sendHover(x: number, y: number, force = false) {
     hoverAt.current = { x, y }
     /* pointermove fires every frame — one probe per ~40ms is plenty */
+    // oxlint-disable-next-line react/purity -- sendHover runs from pointer handlers and effects, never during render
     const now = Date.now()
     if (!force && now - hoverLast.current < 40) return
     hoverLast.current = now

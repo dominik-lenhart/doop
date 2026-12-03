@@ -526,6 +526,7 @@ export function PrototypePlayer({
   const baseFrame = frameById(current.frameId)
   const stage = viewport ?? { w: 0, h: 0 }
   const baseScale = baseFrame ? screenLayout(baseFrame, stage, scaling).scale : 1
+  // oxlint-disable-next-line react/refs -- baseGeometry reads stackRef, which setStack writes together with the state
   const baseBox = baseGeometry()?.box ?? { left: 0, top: 0, width: stage.w, height: stage.h }
   /* an overlay against an edge sits on the part of the screen in view */
   const visibleBase: StageBox = {
@@ -560,6 +561,14 @@ export function PrototypePlayer({
       if (data.type === 'doop:proto-action') {
         if (topEntry()?.key === entry.key) run(data.interaction, !!data.press, data.rect, entry.key)
       } else if (data.type === 'doop:proto-release') release()
+      /* a wheel the screen had no use for scrolls the screen itself, where it
+         is larger than the player: a gesture that began on the screen's own
+         document never reaches this scroller by itself */
+      else if (data.type === 'doop:proto-wheel') {
+        const { deltaX, deltaY } = data
+        if (Number.isFinite(deltaX) && Number.isFinite(deltaY))
+          wrappers.current.get(entry.key)?.scrollBy(deltaX, deltaY)
+      }
       /* Escape with the focus in a screen: the same overlay-first path as a
          key pressed on the player itself */
       else if (data.type === 'doop:esc') escape()

@@ -8,28 +8,47 @@
 - Trailing commas everywhere (`trailingComma: all`).
 - Run `bun run format` to write, `bun run format:check` to verify (CI-gated).
 
-## Linting (oxlint + a sliver of ESLint)
+## Linting (oxlint)
 
-- `bun run lint` runs `oxlint --type-aware --deny-warnings .` and then `eslint . --max-warnings 0`;
-  a warning from either fails CI the same as an error. oxlint
-  (`.oxlintrc.json`) carries the whole rule set: oxlint's entire `correctness` category at `error`
-  (so an upgrade's new rules apply; the few it turns off say why), the type-aware rules through
-  tsgolint, the rest of ESLint and typescript recommended, and the React Compiler / hooks rules for `src/`. ESLint (`eslint.config.js`) remains for what
-  oxlint cannot cover: the `no-restricted-syntax` selectors that ban `process.env` outside
-  `server/env.ts` and, in `src/pages/**`, `src/components/**` and `src/integrations/**`, raw
-  `<button>` / `<input>` / `<select>` / `<textarea>`, `role="button"` / `role="link"` on a plain
-  element, arbitrary `text-[…]` / `rounded-[…]`, Tailwind's stock `text-xs`…`text-9xl` and
-  `rounded` / `rounded-sm`…`rounded-3xl`, `leading-[…]` / `tracking-[…]`, `font-bold` /
-  `font-extrabold` / `font-black` / `font-[…]`, and hex colours in `bg-[#…]` / `text-[#…]` /
-  `border-[#…]` (compose `src/components/ui`, the named scale and the colour tokens instead;
-  `src/components/ui/**` is exempt, and nothing else is), and
-  `no-undef` for the plain JavaScript in `scripts/`, `ios/scripts/` and `public/` that no type
-  check sees, and unicorn's `isolated-functions` ([below](#isolated-functions)); it loads no type information.
+- `bun run lint` runs `oxlint --type-aware --deny-warnings .`; a warning fails CI the same as an error. oxlint is
+  the only linter: there is no ESLint in the repo. `.oxlintrc.json` carries the whole rule set: oxlint's entire
+  `correctness` category at `error` (so an upgrade's new rules apply; the few it turns off say why), the type-aware
+  rules through tsgolint, the rest of ESLint and typescript recommended, and the React Compiler / hooks rules for
+  `src/`.
+- Four rules came over from ESLint, each scoped by an override in `.oxlintrc.json`:
+  - `no-undef` on the plain JavaScript no type check sees (`**/*.{js,mjs,cjs}`). It is oxlint's own rule, still in
+    its nursery, so no category switches it on. A folder's globals are listed in its override (`scripts/`,
+    `ios/scripts/` and `desktop/scripts/` get node's, `public/` and `chrome-extension/` the browser names they
+    use); a `/* global X */` comment declares nothing.
+  - `eslint-js/no-restricted-syntax` on `server/**/*.ts` bans `process.env` outside `server/env.ts` (and the Gemini
+    cloud worker's two files).
+  - `eslint-js/no-restricted-syntax` on `src/pages/**`, `src/components/**` and `src/integrations/**` (`.tsx`) is the
+    component layer: no raw `<button>` / `<input>` / `<select>` / `<textarea>`, no `role="button"` / `role="link"`
+    on a plain element, no arbitrary `text-[…]` / `rounded-[…]`, none of Tailwind's stock `text-xs`…`text-9xl` and
+    `rounded` / `rounded-sm`…`rounded-3xl`, no `leading-[…]` / `tracking-[…]`, no `font-bold` / `font-extrabold` /
+    `font-black` / `font-[…]`, and no hex colours in `bg-[#…]` / `text-[#…]` / `border-[#…]` (compose
+    `src/components/ui`, the named scale and the colour tokens instead; `src/components/ui/**` is exempt, and
+    nothing else is).
+  - `doop/isolated-functions` on `server/`, `shared/` and `cli/` ([below](#isolated-functions)).
+- `eslint-js` is `oxlint-plugin-eslint`, the Oxc team's build of ESLint's own rules as an oxlint JS plugin, kept at
+  oxlint's version; `no-restricted-syntax` is the one rule used from it, since oxlint has no native one. `doop` and
+  `boundaries` are this repo's own JS plugins (`scripts/lint-isolated-functions.mjs`,
+  `scripts/lint-import-boundaries.mjs`). None of them loads type information.
+- JS plugins are an alpha oxlint API, and `no-undef` a nursery rule: an oxlint upgrade could stop loading a plugin
+  or calling a rule, and lint would pass in silence. So each is tested through oxlint itself, with this repo's
+  config, over probe files laid out like the repo (`tests/lintHarness.ts`): `tests/portedLintRules.test.ts`
+  (`no-undef`, `process.env`, isolated functions), `tests/componentLayerLint.test.ts` and
+  `tests/importBoundariesLint.test.ts`. The probes of the rules that came from ESLint (`tests/lintProbes.ts`) are
+  the ones ESLint was run on before it was removed, with what it reported, file by file and line by line. An oxlint
+  upgrade that turns one of these tests red has changed what lint covers; fix the rule, not the probe.
+- A disable comment names the rule as oxlint knows it: `eslint-js/no-restricted-syntax`, `doop/isolated-functions`,
+  `no-undef`, `react/exhaustive-deps`. oxlint reads `eslint-disable` and `oxlint-disable` comments alike, and
+  reports one that switches nothing off (`reportUnusedDisableDirectives` in `.oxlintrc.json`), a misspelt or
+  outdated rule name included.
 - `react/set-state-in-effect` and `react/exhaustive-deps` are at `error` for `src/`. Reset state
   from a changed prop during render (the `seen`/`setSeen` pattern), not in an effect; a genuine
-  external-system sync may carry a scoped `eslint-disable-next-line` with a reason (oxlint honours
-  `eslint-disable` comments). In a screen ESLint also lints (the component layer), write it as
-  `oxlint-disable-next-line`: ESLint does not know oxlint's rules and reports a directive naming one.
+  external-system sync may carry a scoped `oxlint-disable-next-line` (or `eslint-disable-next-line`) with a
+  reason.
 - `typescript/no-floating-promises` is `error` everywhere, `.tsx` tests and `scripts/` included.
   Await, `.catch`, or `void` a promise on purpose; `void fn()` is for callees that already handle
   their own errors.
@@ -57,8 +76,10 @@
   from its file (no imports, no module constants, no helpers beside it, no variables of the function that calls it).
   What it needs from the server comes in as an argument; a helper is declared inside it.
 - Write it at the call, or, when it lives elsewhere, start its doc comment with `@isolated - ` and a reason.
-  unicorn's `isolated-functions` (`eslint.config.js`, over `server/`, `shared/` and `cli/`) checks both, so a
-  stray reference fails lint instead of throwing `… is not defined` in Chromium.
+  `doop/isolated-functions` (`scripts/lint-isolated-functions.mjs`, over `server/`, `shared/` and `cli/`) checks
+  both, so a stray reference fails lint instead of throwing `… is not defined` in Chromium. It is
+  eslint-plugin-unicorn's rule of that name, written out as an oxlint JS plugin with its messages kept: the package
+  itself needs ESLint beside it.
 
 ## Layer boundaries
 
@@ -81,7 +102,7 @@ string. A new attribute gets its entry there first. Spelled out on purpose: test
 ## Pre-commit (Husky + lint-staged)
 
 - `.husky/pre-commit` runs `bunx lint-staged`.
-- `*.{ts,tsx,js}` -> `oxlint --type-aware`, `eslint`, then `prettier --write`.
+- `*.{ts,tsx,js}` -> `oxlint --type-aware`, then `prettier --write`.
 - `*.{json,css,md,html}` -> `prettier --write`.
 
 ## Commits
@@ -96,9 +117,10 @@ string. A new attribute gets its entry there first. Spelled out on purpose: test
 - `strict: true`, `noEmit: true` (type-check only; Vite and Node's type stripping handle the rest).
   `erasableSyntaxOnly` and `verbatimModuleSyntax` are on: Node strips server types at runtime, so no
   parameter properties or enums, and type-only imports use `import type`.
-  `bun run typecheck` runs `tsgo`, the native TypeScript 7 compiler from `@typescript/native-preview`,
-  which rejects `baseUrl` - keep path mapping in `paths` only. The `typescript` package stays at 5.x
-  for editors and the ESLint parser.
+  `bun run typecheck` runs `tsc` from the `typescript` package, which is TypeScript 7, the native (Go)
+  compiler. It rejects `baseUrl` - keep path mapping in `paths` only - and ships no JavaScript compiler API:
+  `import ts from 'typescript'` gives a version number and nothing else, so no script or test may parse or
+  compile with it.
 - `noUncheckedIndexedAccess`: indexing an array, record, or regex match group yields
   `T | undefined`. Destructure with a default, guard with `if (!x) return`, or `?? ''` for capture
   groups; reserve `!` for indexes that are provably in range (a modulo, a checked length).

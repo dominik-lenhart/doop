@@ -28,7 +28,7 @@ export const sessionEvent = z.object({
   organizationId: z.string().min(1),
   oauthClientId: z.string().min(1),
   appUserId: z.string().min(1),
-  webhookTimestamp: z.number().finite(),
+  webhookTimestamp: z.number(),
   promptContext: z.string().max(100_000).nullish(),
   agentSession: z.object({
     id: z.string().min(1),
@@ -44,7 +44,7 @@ export const sessionEvent = z.object({
       id: z.string(),
       agentSessionId: z.string(),
       signal: z.string().nullish(),
-      content: z.object({ body: z.string().optional() }).passthrough(),
+      content: z.object({ body: z.string().optional() }).loose(),
     })
     .nullish(),
 })

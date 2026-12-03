@@ -8,7 +8,7 @@ import { env } from './env.ts'
 import type { CanvasEvent } from './events.ts'
 import { getAsset, isDescribableImage } from './assets.ts'
 import { accountDescriber, serverDescriber, type AgentModel } from './agentModel.ts'
-import { getAccounts, runsAgent } from './modelAccounts.ts'
+import { getAccounts, lechatMenu, runsAgent } from './modelAccounts.ts'
 import { getStoredDefault } from './agentDefaults.ts'
 import { getImageDescriptionMode, saveImageDescriptionMode } from './imageDescriptionPrefs.ts'
 import { store } from './store.ts'
@@ -66,13 +66,15 @@ export async function describerFor(
       const account = (await getAccounts(payerId)).find(
         (account) => account.enabled && account.kind === selected.describeProvider,
       )
+      if (account?.kind === 'mistral-sub') await lechatMenu(account)
       const model = account ? accountDescriber(account) : null
       return model
         ? { model, payerId, status: { label: model.label } }
         : { model: null, status: { label: null, reason: 'no-model' } }
     }
     const provider = selected.describeProvider
-    const model = provider === 'anthropic' || provider === 'azure' ? serverDescriber(provider) : null
+    const model =
+      provider === 'anthropic' || provider === 'azure' || provider === 'mistral' ? serverDescriber(provider) : null
     return model
       ? { model, payerId: null, status: { label: model.label } }
       : { model: null, status: { label: null, reason: 'no-model' } }
@@ -90,6 +92,7 @@ export async function describerFor(
         ...accounts.filter((account) => account.kind !== preferred),
       ]
       for (const account of ordered) {
+        if (account.kind === 'mistral-sub') await lechatMenu(account)
         const model = accountDescriber(account)
         if (model) return { model, payerId, status: { label: model.label } }
         textOnly = true

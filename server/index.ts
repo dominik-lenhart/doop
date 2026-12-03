@@ -53,7 +53,7 @@ import express from 'express'
 import { emptyBodyByDefault, routeErrorAnswer } from './http.ts'
 import { eq, inArray } from 'drizzle-orm'
 import { toNodeHandler, fromNodeHeaders } from 'better-auth/node'
-import { oAuthDiscoveryMetadata } from 'better-auth/plugins'
+import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from '@better-auth/oauth-provider'
 import { WebSocketServer, WebSocket } from 'ws'
 import { GuideLimitError, PageLimitError, store, type HoldScope } from './store.ts'
 import { parseGuide } from '../shared/guides.ts'
@@ -92,6 +92,7 @@ import { adminRouter } from './admin.ts'
 import { communityRouter, parseListing, publishableFrames } from './community.ts'
 import { automationsRouter, startScheduler } from './automations.ts'
 import { startMcpTokenPrune } from './mcpTokens.ts'
+import { consentClient, legacyOAuthRequest, MCP_SCOPES, OAuthRequestError } from './mcpOAuth.ts'
 import { integrationsRouter, relayDesktopCallback } from './integrations.ts'
 import { extensions } from './extensions.ts'
 import * as workspaces from './workspaces.ts'
@@ -102,7 +103,7 @@ import { beginOperation, endOperation, withinOperation, WorkBudgetError } from '
 import { afterCommit, openTransaction, outsideOperation, transaction, type OpenTransaction } from './journal.ts'
 import * as billing from './billing.ts'
 import * as demo from './demo.ts'
-import { db, initDb } from './db/index.ts'
+import { closeDb, db, initDb } from './db/index.ts'
 import { resealSecrets } from './secretBackfill.ts'
 import { encryptionConfigured } from './secretBox.ts'
 import * as authSchema from './db/auth-schema.ts'
@@ -190,6 +191,7 @@ import {
 } from './legacyFrames.ts'
 import { canvasAppBanner } from '../shared/iosApp.ts'
 import { COMPOSES_HEADER } from '../shared/frameCompose.ts'
+import { rateLimiter } from './rateLimit.ts'
 
 const PORT = env.PORT
 const HOST = env.HOST
@@ -268,9 +270,8 @@ process.on('unhandledRejection', (reason) => {
 })
 
 /* Shutdown (a deploy's SIGTERM): stop taking connections and requests, let the requests already
-   running finish, write everything the server has waiting, then exit. SHUTDOWN_LIMIT_MS bounds
-   the wait, so a wedged database or request can never keep the process (and the port) alive; one
-   [shutdown] line says what was waiting and what is still not stored, or that the limit ran out. */
+   running finish, write everything the server has waiting, and close the embedded database.
+   SHUTDOWN_LIMIT_MS bounds the wait. The [shutdown] line reports pending writes, errors or timeouts. */
 let shuttingDown = false
 /* closes the doors once the HTTP and WebSocket servers exist (set where they are made) */
 let stopIntake = () => {}
@@ -306,12 +307,13 @@ function shutDown(): void {
   Promise.all([persist.flush(getFrame), requestsFinished()])
     .then(async ([waiting]) => {
       await persist.flush(getFrame)
+      await closeDb()
       /* a write that failed its last try is still not stored: a dirty frame, above all */
       console.log(
         `[shutdown] done in ${Date.now() - started} ms; had waiting: ${describeWrites(waiting)}; not stored: ${describeWrites(persist.pendingWrites())}`,
       )
     })
-    .catch((err) => console.error('[shutdown] flush failed', err))
+    .catch((err) => console.error('[shutdown] failed', err))
     .finally(() => process.exit(0))
 }
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, shutDown)
@@ -1030,9 +1032,26 @@ app.put<{ token: string; name?: string }>(['/u/:token', '/u/:token/:name'], asyn
        says "read only".
    An allowlist, not a blocklist: whatever endpoints a future better-auth
    plugin adds are refused by default rather than discovered later. */
-const MCP_OAUTH_PATHS = /^\/api\/auth\/(mcp\/|oauth2\/(authorize|consent|token))/
+const MCP_OAUTH_PATHS = /^\/api\/auth\/(mcp\/|oauth2\/(authorize|consent|continue|token))/
 const VIEW_AS_ALLOWED = /^\/api\/auth\/(sign-out|admin\/stop-impersonating)$/
+/* What better-auth's OAuth provider and its jwt plugin serve that Doop has no use for: client,
+   consent and resource management over HTTP (clients register through /oauth2/register and
+   people disconnect them in Settings), RP logout, and a JWT of the browser session. Refused
+   rather than left for someone to find. What the discovery documents name stays: authorize,
+   token, register, userinfo, and a client introspecting or revoking its own tokens. */
+const UNUSED_AUTH_PATHS =
+  /^\/api\/auth\/(token$|admin\/oauth2\/|oauth2\/(?!(authorize|token|register|consent|continue|userinfo|introspect|revoke)$))/
 app.all('/api/auth/{*splat}', async (req, res, next) => {
+  /* the endpoints of better-auth 1.6's provider, which clients and identity providers still
+     call, answered by 1.7's (server/mcpOAuth.ts) */
+  try {
+    await legacyOAuthRequest(req)
+  } catch (e) {
+    if (e instanceof OAuthRequestError)
+      return res.status(400).json({ error: 'invalid_request', error_description: e.message })
+    return next(e)
+  }
+  if (UNUSED_AUTH_PATHS.test(req.path)) return res.status(404).json({ error: 'not found' })
   /* Admin → Sign-in turned email/password sign-up off: the form is hidden,
      and the call it would make is refused too. Sign-in, password resets and
      provider sign-ups go on as before. */
@@ -1407,49 +1426,36 @@ app.delete('/api/me/avatar', async (req, res, next) => {
   }
 })
 
-/* Resolve the application from the consent code itself, never a client name or
-   id supplied by the page. Only the account authorizing the code may use it. */
-async function mcpConsent(code: string, userId: string) {
-  const [request] = await db.select().from(authSchema.verification).where(eq(authSchema.verification.identifier, code))
-  if (!request || request.expiresAt <= new Date()) return null
-  let value: { userId?: string; clientId?: string; requireConsent?: boolean } | null
-  try {
-    value = JSON.parse(request.value)
-  } catch {
-    return null
-  }
-  if (!value || value.userId !== userId || value.requireConsent !== true || typeof value.clientId !== 'string')
-    return null
-  const [client] = await db
-    .select()
-    .from(authSchema.oauthApplication)
-    .where(eq(authSchema.oauthApplication.clientId, value.clientId))
-  return client && !client.disabled ? { name: client.name } : null
-}
+/* The consent page (/oauth/consent) is opened by the provider with the authorize request in
+   its query string, signed. The page sends that string back as `oauth_query`: the client's name
+   is read from it once the signature checks (server/mcpOAuth.ts), never from a name or id the
+   page supplies, and the answer is recorded for the account whose session asks. */
+const CONSENT_EXPIRED = 'This connection request has expired. Start again from your agent.'
 
-app.get('/api/mcp-consent/:code', async (req, res, next) => {
+app.get('/api/mcp-consent', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'no-store')
-    const client = await mcpConsent(req.params.code!, req.user!.id)
-    if (!client)
-      return res.status(404).json({ error: 'This connection request has expired. Start again from your agent.' })
+    const query = typeof req.query.oauth_query === 'string' ? req.query.oauth_query : ''
+    const client = await consentClient(query, (await auth.$context).secret)
+    if (!client) return res.status(404).json({ error: CONSENT_EXPIRED })
     res.json(client)
   } catch (error) {
     next(error)
   }
 })
 
-app.post('/api/mcp-consent/:code', async (req, res, next) => {
+app.post('/api/mcp-consent', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'no-store')
     if (typeof req.body?.accept !== 'boolean') return res.status(400).json({ error: 'Choose whether to connect.' })
-    if (!(await mcpConsent(req.params.code!, req.user!.id)))
-      return res.status(404).json({ error: 'This connection request has expired. Start again from your agent.' })
-    const result = await auth.api.oAuthConsent({
+    const query = typeof req.body.oauth_query === 'string' ? req.body.oauth_query.replace(/^\?/, '') : ''
+    if (!(await consentClient(query, (await auth.$context).secret)))
+      return res.status(404).json({ error: CONSENT_EXPIRED })
+    const result = await auth.api.oauth2Consent({
       headers: fromNodeHeaders(req.headers),
-      body: { accept: req.body.accept, consent_code: req.params.code! },
+      body: { accept: req.body.accept, oauth_query: query },
     })
-    res.json(result)
+    res.json({ redirectURI: result.url })
   } catch (error) {
     next(error)
   }
@@ -3571,14 +3577,9 @@ app.post('/api/comments/:id/retry', async (req, res) => {
 /* Import one page immediately, or discover + import a user-reviewed set of
    same-site pages. Discovery and capture are separate requests on purpose:
    nothing gets added to the canvas until the user confirms the page list. */
-const importHits = new Map<string, number[]>()
+const imports = rateLimiter({ limit: 5, windowMs: 60_000 })
 function takeImportSlot(userId: string): boolean {
-  const now = Date.now()
-  const hits = (importHits.get(userId) ?? []).filter((t) => now - t < 60_000)
-  if (hits.length >= 5) return false
-  hits.push(now)
-  importHits.set(userId, hits)
-  return true
+  return imports.take(userId)
 }
 
 app.post('/api/canvases/:id/import/discover', async (req, res) => {
@@ -3819,20 +3820,27 @@ app.all('/mcp', handleMcpRequest)
 
 /* OAuth discovery metadata at the root, where MCP clients look for it
    (better-auth serves these under /api/auth; we bridge the web-standard
-   handlers into Express) */
-function bridge(handler: (req: globalThis.Request) => Promise<globalThis.Response>) {
+   handlers into Express). The provider names its end-session endpoint, which Doop keeps
+   closed (UNUSED_AUTH_PATHS): a document must not send a client to an address that answers
+   404, so it is left out. */
+function discoveryDocument(handler: (req: globalThis.Request) => Promise<globalThis.Response>) {
   return async (req: express.Request, res: express.Response) => {
     const out = await handler(new globalThis.Request(`${req.protocol}://${req.get('host')}${req.originalUrl}`))
+    const { end_session_endpoint: _closed, ...document } = (await out.json()) as Record<string, unknown>
     res.status(out.status)
-    out.headers.forEach((v, k) => res.setHeader(k, v))
-    res.send(await out.text())
+    out.headers.forEach((v, k) => k.toLowerCase() !== 'content-length' && res.setHeader(k, v))
+    res.send(JSON.stringify(document))
   }
 }
-app.get('/.well-known/oauth-authorization-server', (req, res) => bridge(oAuthDiscoveryMetadata(auth))(req, res))
+app.get('/.well-known/oauth-authorization-server', (req, res) =>
+  discoveryDocument(oauthProviderAuthServerMetadata(auth))(req, res),
+)
 /* The same document under the OpenID Connect name: ChatGPT accepts either,
    but its Enterprise workspace-domain restriction reads only this one (it
    needs the userinfo_endpoint better-auth already lists there). */
-app.get('/.well-known/openid-configuration', (req, res) => bridge(oAuthDiscoveryMetadata(auth))(req, res))
+app.get('/.well-known/openid-configuration', (req, res) =>
+  discoveryDocument(oauthProviderOpenIdConfigMetadata(auth))(req, res),
+)
 
 /* Protected-resource metadata must name the exact endpoint the CLIENT
    connected to (RFC 9728 §3.3 — strict clients such as Muse reject a `resource`
@@ -3845,8 +3853,8 @@ function protectedResourceMetadata(req: express.Request, res: express.Response) 
   res.json({
     resource: `${req.protocol}://${req.get('host')}/mcp`,
     authorization_servers: [env.BETTER_AUTH_URL],
-    jwks_uri: `${env.BETTER_AUTH_URL}/api/auth/mcp/jwks`,
-    scopes_supported: ['openid', 'profile', 'email', 'offline_access'],
+    jwks_uri: `${env.BETTER_AUTH_URL}/api/auth/jwks`,
+    scopes_supported: MCP_SCOPES,
     bearer_methods_supported: ['header'],
     resource_signing_alg_values_supported: ['RS256'],
   })
@@ -4281,10 +4289,20 @@ server.listen({ port: PORT, host: HOST }, () => {
      a self-hoster cannot debug from the UI — board cards and @mentions just
      sit there. Say so at boot, not only when the first card is queued. */
   const tier = serverTierInfo()
+  const tierNames: Record<string, string> = {
+    anthropic: 'Anthropic key',
+    azure: 'Azure OpenAI deployment',
+    mistral: 'Mistral key',
+  }
+  const tierHints: Record<string, string> = {
+    anthropic: 'set ANTHROPIC_API_KEY',
+    azure: 'set the AZURE_OPENAI_* vars',
+    mistral: 'set MISTRAL_API_KEY',
+  }
   console.log(
     tier.ready
-      ? `⟡ doop agent        on — free tier on this server’s ${tier.provider === 'azure' ? 'Azure OpenAI deployment' : 'Anthropic key'}, then each user’s own model account`
-      : `⟡ doop agent        no server ${tier.provider === 'azure' ? 'Azure config' : 'key'} — runs only for users who connect their own ChatGPT subscription or OpenAI key (${tier.provider === 'azure' ? 'set the AZURE_OPENAI_* vars' : 'set ANTHROPIC_API_KEY'} for a free tier; agents connected over MCP work regardless)`,
+      ? `⟡ doop agent        on — free tier on this server’s ${tierNames[tier.provider] ?? tier.provider}, then each user’s own model account`
+      : `⟡ doop agent        no server key — runs only for users who connect their own model account (${tierHints[tier.provider] ?? 'set the provider key'} for a free tier; agents connected over MCP work regardless)`,
   )
   console.log(
     serverImageGenEnabled()

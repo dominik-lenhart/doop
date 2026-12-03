@@ -19,7 +19,7 @@ const preferenceSchema = z.object({
   model: z.string().max(120).refine(isClaudeModel, 'Invalid model'),
   effort: z.enum(CLAUDE_EFFORTS).optional(),
 })
-const deviceSchema = z.object({ deviceId: z.string().uuid() })
+const deviceSchema = z.object({ deviceId: z.uuid() })
 
 localAgentRouter.get('/', (req, res, next) => {
   getLocalAgentPreference(req.user!.id)

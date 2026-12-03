@@ -1,6 +1,8 @@
 import { z } from 'zod'
+import { keyed } from '../shared/schemaFields.ts'
 import { activeComponents, PROP_TYPES, USE_TAG, type ComponentDef } from '../shared/components.ts'
 import type { Actor, Canvas, Frame } from '../shared/types.ts'
+import type { ToolShape } from './agentToolShapes.ts'
 import {
   catalog,
   catalogEntry,
@@ -98,7 +100,7 @@ interface ComponentTool {
   description: string
   readOnly: boolean
   destructive?: boolean
-  shape: z.ZodRawShape
+  shape: ToolShape
   /** a promise only where the tool has to load other canvases (update_library_everywhere) */
   run(input: Record<string, unknown>, context: ToolContext): ToolResult | Promise<ToolResult>
 }
@@ -471,7 +473,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     shape: {
       frame_id: FRAME_ID,
       component: COMPONENT_REF,
-      props: z.record(z.string()).optional().describe('Prop values, e.g. { "label": "Sign up", "tone": "ghost" }'),
+      props: keyed(z.string()).optional().describe('Prop values, e.g. { "label": "Sign up", "tone": "ghost" }'),
       target: z.string().optional().describe('A data-doop-id. Defaults to the page body'),
       position: z
         .enum(['append', 'prepend', 'before', 'after'])
@@ -505,9 +507,8 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
         .array(
           z.object({
             instance_id: z.string(),
-            props: z.record(z.string()).optional().describe('Merged over current props; "" clears one'),
-            overrides: z
-              .record(z.any())
+            props: keyed(z.string()).optional().describe('Merged over current props; "" clears one'),
+            overrides: keyed(z.any())
               .optional()
               .describe('By part key, e.g. { "abcd": { "style": { "color": "red" }, "text": "Hi", "hidden": true } }'),
             reset: z

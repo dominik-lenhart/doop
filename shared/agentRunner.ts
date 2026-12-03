@@ -8,7 +8,7 @@
  * Work the resident picks up on its own — @mention comments, automations —
  * carries no pick and runs on the Settings default.
  */
-import { ACCOUNT_KIND_LABELS, type AccountKindName } from './modelMenu.ts'
+import { reasoningEffortOptions, ACCOUNT_KIND_LABELS, type AccountKindName } from './modelMenu.ts'
 import { isCustomProviderKind, type CustomProviderKind } from './customProvider.ts'
 
 /** A connection by name, or a custom provider (`custom:<id>`) a person added. */
@@ -70,6 +70,8 @@ export interface RunnerOption {
   id: string
   name: string
   blurb: string
+  /** A model's own effort levels; [] means it has no effort parameter. */
+  efforts?: string[]
 }
 
 /** One connection the composer may send a task to, as the server lists it. */
@@ -80,7 +82,7 @@ export interface AgentRunner {
   email?: string
   /** the Claude Plan: whether the desktop that runs it is polling right now */
   online?: boolean
-  /** ChatGPT: OpenAI refused to refresh the sign-in, so work sent here fails
+  /** The subscription sign-in was refused, so work sent here fails
    *  until the person connects it again in Settings */
   signedOut?: true
   /** what the connection runs on when a pick names no model */
@@ -98,6 +100,12 @@ export interface AgentRunners {
   default?: RunnerProvider | 'gemini-cloud'
 }
 
+/** Model-specific choices take precedence over a connection's default dial. */
+export function runnerEfforts(runner: AgentRunner, model: string): RunnerOption[] | undefined {
+  const supported = runner.models.find((option) => option.id === model)?.efforts
+  return supported ? reasoningEffortOptions(runner.effort ?? '', supported) : runner.efforts
+}
+
 /** The pick resolved against what is connected now: a stored pick names a
  *  connection that is gone, or a model its menu lost, and the default takes
  *  over. Nothing when there is nothing to pick from. */
@@ -112,9 +120,13 @@ export function resolveRunnerPick(
     runners.runners[0]
   if (!runner) return undefined
   const model = stored?.provider === runner.provider && stored.model ? stored.model : runner.model
-  const effort =
-    stored?.provider === runner.provider && stored.effort && runner.efforts?.some((e) => e.id === stored.effort)
-      ? stored.effort
+  const choices = runnerEfforts(runner, model)
+  const wanted = stored?.provider === runner.provider && stored.effort ? stored.effort : runner.effort
+  const perModel = runner.models.find((option) => option.id === model)?.efforts !== undefined
+  const effort = choices?.some((option) => option.id === wanted)
+    ? wanted
+    : perModel
+      ? (choices?.find((option) => option.id === 'high') ?? choices?.at(-1))?.id
       : runner.effort
   return { runner, pick: { provider: runner.provider, model, ...(effort ? { effort } : {}) } }
 }

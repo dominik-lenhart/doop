@@ -44,6 +44,7 @@ const COMMANDS: Record<string, Command> = {
     summary: 'sign in: approve in the browser, or pass an agent key (or set DOOP_API_KEY and skip this)',
     usage: [
       'doop login                    opens your browser to approve this machine',
+      'doop login --device           prints a code to enter at <server>/cli/device on any device (SSH, containers)',
       'doop login --no-browser       prints a link and takes the code it shows, for a machine with no browser',
       'doop login --key <dpk_…>      an agent key from Settings → Agent keys, for CI',
       '  --server <origin> signs in to a self-hosted server',

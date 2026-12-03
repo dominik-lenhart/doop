@@ -27,6 +27,8 @@ your own tools, and images land on disk instead of in your context.
 - Keep every data-doop-* attribute you find in a file: comments, links and prototype wiring hang
   on them. When push says it rewrote a file (the canvas stores some markup differently, such as
   a component instance), read the file again before the next edit.
+- Exit code 4 is not signed in: a person runs \`doop login\` (\`doop login --device\` on a machine
+  they are not sitting at, over SSH or in a container); CI sets DOOP_API_KEY instead.
 - Exit code 3 is a conflict: someone changed the frame on the canvas since your pull.
   \`doop diff <file>\` shows it; \`doop pull <file> --force\` takes theirs, \`doop push <file> --force\` yours.
 - Components: each is three files in designs/components/ (button.html is the template with one

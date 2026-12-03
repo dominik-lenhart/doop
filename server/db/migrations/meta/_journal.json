@@ -463,6 +463,13 @@
       "when": 1796164926336,
       "tag": "0066_agent_webhooks",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1796250113560,
+      "tag": "0067_oauth_provider",
+      "breakpoints": true
     }
   ]
 }

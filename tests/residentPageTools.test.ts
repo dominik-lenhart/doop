@@ -390,6 +390,23 @@ describe("the resident agent's calls are checked against the parameters it was s
     expect(store.getCanvas(canvasId)!.frames).toHaveLength(1)
   })
 
+  it('says what is wrong in the words it always has', async () => {
+    const said = async (name: string, input: unknown) => String((await run(name, input)).content)
+    expect(await said('set_status', { status: 'x'.repeat(141) })).toContain(
+      'Invalid arguments for set_status: status: String must contain at most 140 character(s)',
+    )
+    expect(await said('create_canvas_page', { name: 5 })).toContain('name: Expected string, received number')
+    expect(await said('create_frame', { name: 'Hero', html, height: 600 })).toContain('width: Required')
+    expect(await said('get_tokens', { format: 'yaml' })).toContain(
+      "format: Invalid enum value. Expected 'json' | 'css' | 'tailwind' | 'markdown', received 'yaml'",
+    )
+  })
+
+  it('says a wrong type once, without the bounds of the type it is not', async () => {
+    const result = await run('update_canvas', { name: [] })
+    expect(String(result.content)).toMatch(/update_canvas: name: Expected string, received array$/)
+  })
+
   it('checks a component tool too', async () => {
     const result = await run('get_component', {})
     expect(result.is_error).toBe(true)

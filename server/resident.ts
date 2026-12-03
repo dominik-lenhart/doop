@@ -50,9 +50,9 @@ import {
   PROTOTYPES,
   SYSTEM_FIRST,
 } from './guide.ts'
-import { zodToJsonSchema } from 'zod-to-json-schema'
-import { TOOL_SHAPES, type SharedToolName } from './agentToolShapes.ts'
+import { TOOL_SHAPES, type SharedToolName, type ToolShape } from './agentToolShapes.ts'
 import { z } from 'zod'
+import { plainWording } from './zodWording.ts'
 import {
   catalog,
   compactFrameHtml,
@@ -1197,7 +1197,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
       const last = messages[messages.length - 1]
       if (cappedDone || (last?.role === 'assistant' && Array.isArray(last.content))) {
         summary =
-          !cappedDone && last && Array.isArray(last.content)
+          !cappedDone && last?.role === 'assistant' && Array.isArray(last.content)
             ? last.content
                 .filter((b): b is Anthropic.TextBlock => b.type === 'text')
                 .map((b) => b.text)
@@ -1347,7 +1347,7 @@ interface ResidentSchemaOptions<Key extends string> {
   /** parameters only an MCP agent can use (a file on its own machine) */
   omit?: Key[]
   /** parameters only a run has */
-  extend?: z.ZodRawShape
+  extend?: ToolShape
 }
 
 /**
@@ -1355,25 +1355,27 @@ interface ResidentSchemaOptions<Key extends string> {
  * componentTools.ts), with the run's own options. Its model is shown them (`jsonSchemaOf`) and its calls are
  * checked against them (`checkedInput`), so the two surfaces cannot drift apart.
  */
-function residentParameters<Shape extends z.ZodRawShape>(
+function residentParameters<Shape extends ToolShape>(
   shape: Shape,
   options: ResidentSchemaOptions<keyof Shape & string> = {},
-): z.AnyZodObject {
+): z.ZodObject {
   const { describe = {}, required = [], omit = [], extend = {} } = options
   const wording: Partial<Record<string, string>> = describe
-  const fields: z.ZodRawShape = {}
-  for (const [key, field] of Object.entries(shape)) {
+  const fields: ToolShape = {}
+  for (const [key, field] of Object.entries<z.ZodType>(shape)) {
     if ((omit as string[]).includes(key)) continue
-    const kept = (required as string[]).includes(key) && field instanceof z.ZodOptional ? field.unwrap() : field
+    const inner = field instanceof z.ZodOptional ? field.unwrap() : undefined
+    const kept = (required as string[]).includes(key) && inner instanceof z.ZodType ? inner : field
     const description = wording[key] ?? field.description
     fields[key] = description ? kept.describe(description) : kept
   }
   return z.object({ ...fields, ...extend })
 }
 
-/** Parameters as the model reads them: JSON Schema, converted with the options the MCP SDK converts with. */
-function jsonSchemaOf(parameters: z.AnyZodObject): Anthropic.Tool['input_schema'] {
-  return zodToJsonSchema(parameters, { strictUnions: true, pipeStrategy: 'input' }) as Anthropic.Tool['input_schema']
+/** Parameters as the model reads them: JSON Schema, converted with the options the MCP SDK converts with
+ *  (`toJsonSchemaCompat` there: zod's own converter, draft 7, the input side of a transform). */
+function jsonSchemaOf(parameters: z.ZodObject): Anthropic.Tool['input_schema'] {
+  return z.toJSONSchema(parameters, { target: 'draft-7', io: 'input' }) as Anthropic.Tool['input_schema']
 }
 
 /** canvas_id on the reads that may look past the run's canvas (READS_ELSEWHERE): MCP names a canvas on every call,
@@ -1477,7 +1479,7 @@ const SHARED_PARAMETERS = {
     describe: { pageId: "The page; defaults to the start frame's page (the first page when clearing)" },
   }),
   export_layer: residentParameters(TOOL_SHAPES.export_layer),
-} satisfies Record<SharedToolName, z.AnyZodObject>
+} satisfies Record<SharedToolName, z.ZodObject>
 
 /* screenshot_component is the Doop Agent's preview of get_component_preview, which has no shared shape */
 const SCREENSHOT_COMPONENT_PARAMETERS = residentParameters({ component: z.string(), props: previewProps })
@@ -1767,13 +1769,21 @@ TOOLS.push({
 
 /** What a call is checked against, by tool, keeping the parameters it does not list (a tool's old spellings, below)
  *  for its handler. The resident-only tools with a hand-written schema have none. */
-const TOOL_PARAMETERS = new Map<string, z.AnyZodObject>(
+const TOOL_PARAMETERS = new Map<string, z.ZodObject>(
   [
     ...Object.entries(SHARED_PARAMETERS),
     ...COMPONENT_TOOLS.map((tool) => [tool.name, residentParameters(tool.shape)] as const),
     ['screenshot_component', SCREENSHOT_COMPONENT_PARAMETERS] as const,
-  ].map(([name, parameters]) => [name, parameters.passthrough()]),
+  ].map(([name, parameters]) => [name, parameters.loose()]),
 )
+
+/** A value of the wrong type is said once: zod still checks its bounds (a list where text was due is also "too
+ *  short"), which says nothing more to the model that sent it. */
+function withoutBoundsOfWrongTypes(issues: z.core.$ZodIssue[]): z.core.$ZodIssue[] {
+  const at = (issue: z.core.$ZodIssue) => JSON.stringify(issue.path)
+  const wrongTypes = new Set(issues.filter((issue) => issue.code === 'invalid_type').map(at))
+  return issues.filter((issue) => issue.code === 'invalid_type' || !wrongTypes.has(at(issue)))
+}
 
 /** A tool's parameter names before it took MCP's: a model copying an earlier call keeps working. */
 const OLD_SPELLINGS: Partial<Record<string, Record<string, string>>> = {
@@ -1795,14 +1805,16 @@ function checkedInput(name: string, input: unknown): { ok: true; input: unknown 
       given[current] = given[old]
       delete given[old]
     }
-  const shape: z.ZodRawShape = parameters.shape
+  const shape: Partial<ToolShape> = parameters.shape
   for (const [key, value] of Object.entries(given)) {
     const field = shape[key]
     if (value === null && field?.isOptional() && !field.isNullable()) delete given[key]
   }
-  const checked = parameters.safeParse(given)
+  const checked = parameters.safeParse(given, { error: plainWording })
   if (checked.success) return { ok: true, input: checked.data }
-  const issues = checked.error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
+  const issues = withoutBoundsOfWrongTypes(checked.error.issues).map(
+    (issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`,
+  )
   return { ok: false, error: `Invalid arguments for ${name}: ${issues.join('; ')}` }
 }
 

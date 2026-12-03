@@ -2,8 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { zodToJsonSchema } from 'zod-to-json-schema'
-import { TOOL_SHAPES } from '../server/agentToolShapes.ts'
+import { TOOL_SHAPES, type ToolShape } from '../server/agentToolShapes.ts'
 import { COMPONENT_TOOL_NAMES } from '../server/componentTools.ts'
 import { buildMcpServer } from '../server/mcp.ts'
 import { RESIDENT_TOOL_NAMES, RESIDENT_TOOLS } from '../server/resident.ts'
@@ -203,7 +202,7 @@ it('defines each shared tool once, for both surfaces', async () => {
 })
 
 it('registers each shared shape over MCP as it is, around its call context', async () => {
-  const shapes: Record<string, z.ZodRawShape> = TOOL_SHAPES
+  const shapes: Record<string, ToolShape> = TOOL_SHAPES
   for (const tool of await mcpTools()) {
     const shape = shapes[tool.name]
     if (!shape) continue
@@ -211,9 +210,19 @@ it('registers each shared shape over MCP as it is, around its call context', asy
     const registered = Object.fromEntries(
       Object.entries(properties).filter(([name]) => !MCP_CALL_CONTEXT.includes(name)),
     )
-    const defined = zodToJsonSchema(z.object(shape), { strictUnions: true, pipeStrategy: 'input' }) as JsonSchema
+    const defined = z.toJSONSchema(z.object(shape), { target: 'draft-7', io: 'input' }) as JsonSchema
     expect(registered, tool.name).toEqual(defined.properties ?? {})
   }
+})
+
+it('sends an object of free keys without propertyNames, as it always was sent', async () => {
+  const schemas = [
+    ...(await mcpTools()).map((tool) => tool.inputSchema),
+    ...RESIDENT_TOOLS.map((tool) => tool.input_schema),
+  ]
+  const text = JSON.stringify(schemas)
+  expect(text).toContain('"additionalProperties":{"type":"string"}')
+  expect(text).not.toContain('propertyNames')
 })
 
 it('gives a parameter on both surfaces the same type, bounds and requiredness', async () => {

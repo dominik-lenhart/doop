@@ -47,7 +47,7 @@ interface Draft {
 
 /** Stage owns the pointer capture, including presses over a frame's shield.
  *  The preview lives in world space, so pan/zoom use the same transform as frames. */
-export function useCanvasDrawing(stage: RefObject<HTMLDivElement>) {
+export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
   const [draft, renderDraft] = useState<Draft | null>(null)
   const draftRef = useRef<Draft | null>(null)
   const cleanup = useRef<(() => void) | null>(null)

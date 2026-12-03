@@ -106,11 +106,11 @@ White system (Doop UI v2, canvas guideline `doop-ui-system`): neutral greys, no 
 
 ## Component index (`src/components/ui`)
 
-Screens compose these; they do not draw their own buttons, fields, sizes, weights or colours (an
-ESLint `no-restricted-syntax` rule in `eslint.config.js` holds `src/pages/**`, `src/components/**`
+Screens compose these; they do not draw their own buttons, fields, sizes, weights or colours (a
+`no-restricted-syntax` rule in `.oxlintrc.json` holds `src/pages/**`, `src/components/**`
 and `src/integrations/**` to it, banning raw elements and `role="button"` divs, arbitrary and
 stock Tailwind type sizes and radii, `leading-[…]` / `tracking-[…]`, weights past `font-semibold`
-and hex colours; only the not-yet-migrated editor chrome, listed in `LEGACY_CHROME`, is exempt).
+and hex colours; nothing outside `src/components/ui` is exempt).
 Each has a story.
 
 - `Button` - the ring button, one black `primary` per screen (`variant="brand"` is the accent

@@ -552,6 +552,70 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     expect(cancelNode.right).toBeLessThanOrEqual(primarySpot!.left + 1)
   })
 
+  /* a screen taller than the player sits in the player's scroller, and a
+     document a little longer than its frame scrolls first: a real gesture
+     stays with that document once it starts there, so what it leaves over has
+     to be handed on, or the screen stops a few px down */
+  it('scrolls a tall screen on with the wheel its own document has no use for', async () => {
+    /* 2140px of content in a 2000px frame; the list keeps its scroll to itself */
+    const tall: Canvas = {
+      ...CANVAS,
+      frames: [
+        {
+          ...frame(
+            'home',
+            `<button>Top</button>
+             <div id="list" style="height:200px;overflow-y:auto;overscroll-behavior:contain"><div style="height:260px"></div></div>
+             <div style="height:1840px"></div>`,
+          ),
+          height: 2000,
+        },
+      ],
+    }
+    const scrolled = () => page.$eval('[data-proto-screen="home"]', (el) => el.scrollTop)
+    const relayed = () =>
+      page.evaluate(() => (window as unknown as Fixture).messages.filter((m) => m.type === 'doop:proto-wheel').length)
+    try {
+      await page.evaluate(() => localStorage.setItem('doop:proto-scaling', 'actual'))
+      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), tall)
+      await page.evaluate(() => (window as unknown as Fixture).play('home'))
+      const home = await screen('home')
+      const overflow = await home.evaluate(() => document.documentElement.scrollHeight - innerHeight)
+      expect(overflow).toBe(100)
+      /* below the list, on the page itself */
+      await page.mouse.move(500, BAR + 400)
+      /* the relay is on a moment after the HTML lands; until then the browser
+         chains the wheel itself. The document takes what it can first, and a
+         relayed wheel then moves the screen by its own distance, once (not
+         again by the browser's chaining) */
+      for (let attempt = 0; ; attempt++) {
+        if (attempt === 40) throw new Error('no wheel was handed to the player')
+        const [before, count] = [await scrolled(), await relayed()]
+        await page.mouse.wheel({ deltaY: 60 })
+        await sleep(50)
+        if ((await relayed()) === count) continue
+        expect((await relayed()) - count).toBe(1)
+        expect(await home.evaluate(() => scrollY)).toBe(overflow)
+        expect((await scrolled()) - before).toBe(60)
+        break
+      }
+
+      /* over the contained list, at its end and past it: nothing is handed on */
+      await page.evaluate(() => document.querySelector('[data-proto-screen="home"]')!.scrollTo(0, 0))
+      await page.mouse.move(500, BAR + 60 + 100 - overflow)
+      const [before, count] = [await scrolled(), await relayed()]
+      for (let turn = 0; turn < 4; turn++) {
+        await page.mouse.wheel({ deltaY: 60 })
+        await sleep(50)
+      }
+      expect(await home.$eval('#list', (el) => el.scrollTop)).toBe(60)
+      expect(await relayed()).toBe(count)
+      expect(await scrolled()).toBe(before)
+    } finally {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+    }
+  })
+
   it('keeps interactions inert in a frame the editor drives', async () => {
     await page.evaluate(() => (window as unknown as Fixture).addRawFrame())
     const handle = await page.waitForSelector('iframe#raw')

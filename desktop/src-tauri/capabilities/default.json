@@ -36,6 +36,7 @@
     "allow-claude-stop",
     "allow-claude-add-extension",
     "allow-codex-add-mcp",
+    "allow-vibe-add-mcp",
     "allow-open-external",
     "allow-fonts-choose-local",
     "allow-fonts-read-local",

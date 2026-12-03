@@ -182,6 +182,8 @@ interface FrameEvents {
   /** a prototype trigger fired; `press` reverts on release */
   'doop:proto-action': { interaction: Interaction; press: boolean; rect: Rect }
   'doop:proto-release': NoFields
+  /** a wheel no box of a playing screen could take, in px: the player's to scroll */
+  'doop:proto-wheel': { deltaX: number; deltaY: number }
 }
 
 /** Messages of a map, each `{ type, ...fields }`, with whatever else every one carries. */

@@ -824,7 +824,7 @@ export function CanvasPage({
         else if (command === 'layers') s.setLayersOpen(!s.layersOpen)
         else if (command === 'agents') setShowActivity((open) => !open)
       }),
-    [hideUiActive], // oxlint-disable-line react-hooks/exhaustive-deps
+    [hideUiActive],
   )
   useEffect(() => {
     syncViewMenu({

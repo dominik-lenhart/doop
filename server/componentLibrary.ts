@@ -7,6 +7,7 @@ import {
   type LibraryChange,
   type LibraryComponent,
 } from '../shared/components.ts'
+import { sameMarkup, sameMarkupList } from '../shared/attrAngles.ts'
 import type { Canvas } from '../shared/types.ts'
 import { libraryLandingPageId } from '../shared/pages.ts'
 import * as persist from './db/persist.ts'
@@ -151,9 +152,10 @@ function sameAsPublished(canvasId: string, def: ComponentDef, snapshot: LibraryC
     stableJson(nestedSources(canvasId, def) ?? {}) === stableJson(snapshot.nested ?? {}) &&
     def.name === snapshot.name &&
     def.description === snapshot.description &&
-    def.template === snapshot.template &&
+    /* as markup, not as text: one of the two may have been serialized again since (shared/attrAngles.ts) */
+    sameMarkup(def.template, snapshot.template) &&
     def.css === snapshot.css &&
-    JSON.stringify(def.head) === JSON.stringify(snapshot.head) &&
+    sameMarkupList(def.head, snapshot.head) &&
     JSON.stringify(def.props) === JSON.stringify(snapshot.props) &&
     JSON.stringify(def.slots) === JSON.stringify(snapshot.slots) &&
     JSON.stringify(def.code ?? null) === JSON.stringify(snapshot.code ?? null)

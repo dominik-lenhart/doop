@@ -1,6 +1,7 @@
 import { rendersWhole } from './frameRest.ts'
 import { customAlphabet } from 'nanoid'
 import { serializeOuter } from 'parse5'
+import { sameMarkup, sameMarkupList } from '../shared/attrAngles.ts'
 import {
   MAX_COMPONENT_HISTORY,
   USE_TAG,
@@ -248,10 +249,12 @@ function prepareMains(
     const head = headTags()
     const { props, slots } = derivePropsAndSlots(template, def.props)
     const same =
-      /* a definition saved before frames were rewritten still holds Iconify hotlinks: the same icons */
-      withHostedIcons(def.template) === template &&
+      /* a definition saved before frames were rewritten still holds Iconify hotlinks: the same icons.
+         And one saved by an older serializer writes `<` and `>` in attribute values its own way
+         (shared/attrAngles.ts): the same markup, never a revision */
+      sameMarkup(withHostedIcons(def.template), template) &&
       withHostedIcons(def.css) === css &&
-      JSON.stringify(def.head) === JSON.stringify(head) &&
+      sameMarkupList(def.head, head) &&
       JSON.stringify(def.props) === JSON.stringify(props) &&
       JSON.stringify(def.slots) === JSON.stringify(slots)
     if (same && def.mainFrameId === frameId) continue
