@@ -269,8 +269,6 @@ export interface ViewBoxInsets {
 
 const MIN_CROP_BOX_PX = 16
 const MAX_CROP_ZOOM = 20
-/** how far the crop bar's slider zooms; the handles go on to `MAX_CROP_ZOOM` */
-const MAX_SLIDER_ZOOM = 5
 const COVER_EPSILON_PX = 0.5
 
 function clamp(n: number, min: number, max: number): number {
@@ -441,12 +439,12 @@ export function snapPanToCenter(image: Rect, box: Rect, tolerance: number): { im
 /** The crop zoom slider's scale: a share of its track (0 to 1) for a zoom factor, logarithmic so the
  *  first doubling takes as much track as the last. */
 export function zoomToSlider(zoomFactor: number): number {
-  return clamp(Math.log(Math.max(1, zoomFactor)) / Math.log(MAX_SLIDER_ZOOM), 0, 1)
+  return clamp(Math.log(Math.max(1, zoomFactor)) / Math.log(MAX_CROP_ZOOM), 0, 1)
 }
 
 /** The zoom factor at a share of the crop zoom slider's track. */
 export function sliderToZoom(share: number): number {
-  return Math.pow(MAX_SLIDER_ZOOM, clamp(share, 0, 1))
+  return Math.pow(MAX_CROP_ZOOM, clamp(share, 0, 1))
 }
 
 /** Compute where the full picture initially sits (relative to the element's box) when entering crop mode. */

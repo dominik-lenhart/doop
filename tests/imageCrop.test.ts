@@ -358,12 +358,14 @@ describe('crop mode math & CSS round-trip', () => {
     expect(snapPanToCenter({ x: -96, y: -20, width: 300, height: 300 }, box, -1)).toMatchObject({ x: false, y: false })
   })
 
-  it('maps the zoom slider logarithmically between 100% and 500%', () => {
+  it('maps the zoom slider logarithmically over the whole range the handles zoom', () => {
     expect(zoomToSlider(1)).toBe(0)
-    expect(zoomToSlider(5)).toBe(1)
+    expect(zoomToSlider(5)).toBeLessThan(1)
     expect(zoomToSlider(20)).toBe(1)
+    expect(zoomToSlider(40)).toBe(1)
     expect(sliderToZoom(0)).toBe(1)
-    expect(sliderToZoom(1)).toBeCloseTo(5)
+    expect(sliderToZoom(1)).toBeCloseTo(20)
+    expect(sliderToZoom(zoomToSlider(8))).toBeCloseTo(8)
     expect(sliderToZoom(zoomToSlider(1.15))).toBeCloseTo(1.15)
   })
 })

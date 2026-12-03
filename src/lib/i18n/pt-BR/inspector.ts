@@ -213,6 +213,7 @@ export const inspector: Catalog['inspector'] = {
   sizing: 'Tamanho',
   imageSizing: 'Dimensionamento da imagem',
   cropImage: 'Recortar',
+  editCrop: 'Editar recorte',
 
   // prototype interactions
   triggerClick: 'Ao clicar',

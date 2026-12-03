@@ -46,7 +46,7 @@ function Slider({
       />
       <span
         aria-hidden
-        className="absolute top-1/2 rounded-full bg-white shadow-[0_0_0_1px_rgba(0,0,0,.12),0_1px_3px_rgba(0,0,0,.3)]"
+        className="absolute top-1/2 rounded-full bg-white shadow-[0_0_0_1px_rgba(0,0,0,.12),0_1px_3px_rgba(0,0,0,.3)] peer-focus-visible:ring-2 peer-focus-visible:ring-brand"
         style={{ width: THUMB, height: THUMB, left: at, transform: 'translate(-50%, -50%)' }}
       />
       <input
@@ -58,7 +58,7 @@ function Slider({
         aria-label={label}
         aria-valuetext={valueText}
         disabled={disabled}
-        className="absolute inset-0 size-full cursor-pointer opacity-0 disabled:cursor-default"
+        className="peer absolute inset-0 size-full cursor-pointer opacity-0 disabled:cursor-default"
         onChange={(e) => onValueChange(Number(e.target.value))}
         onKeyDown={(e) => e.stopPropagation()}
       />

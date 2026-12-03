@@ -214,6 +214,7 @@ export const inspector = {
   sizing: 'Sizing',
   imageSizing: 'Image sizing',
   cropImage: 'Crop',
+  editCrop: 'Edit crop',
 
   // prototype interactions
   triggerClick: 'On click',

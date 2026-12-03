@@ -53,7 +53,10 @@ function restoreLiveCropBg(): void {
 
 /** Restore any temporarily hidden inline `background-image` on a serialized clone. */
 export function restoreCropBgInClone(root: HTMLElement): void {
-  const marked = root.querySelector<HTMLElement>('[data-v-crop-bg-hidden]')
+  /* the hidden background may be the root's own (a background on `html`) */
+  const marked = root.matches('[data-v-crop-bg-hidden]')
+    ? root
+    : root.querySelector<HTMLElement>('[data-v-crop-bg-hidden]')
   if (marked && hiddenCropBg) {
     restoreBackgroundImage(marked, hiddenCropBg.value, hiddenCropBg.priority)
   }

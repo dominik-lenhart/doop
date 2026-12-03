@@ -133,6 +133,12 @@ export function ImageFill({
         <PropertyRow label={t('inspector.sizing')}>
           <SelectField label={t('inspector.imageSizing')} value={mode} options={sizes} onChange={setSize} />
         </PropertyRow>
+        {/* the menu cannot pick the sizing it already shows, so a crop reopens from here */}
+        {mode === 'crop' && image.src && (
+          <Button variant="ghost" size="sm" className="mt-1.5 w-full" disabled={locked} onClick={() => setSize('crop')}>
+            {t('inspector.editCrop')}
+          </Button>
+        )}
       </ImagePicker>
     </div>
   )

@@ -248,6 +248,21 @@ describe.skipIf(!findBrowserPath())('image crop mode', () => {
     expect(saved.html).not.toContain('object-position')
   }, 20_000)
 
+  /* the menu already shows Crop for it, and a select cannot pick its own value again */
+  it('reopens a saved crop from the Image popover', async () => {
+    await seed(
+      `<!doctype html><html><head></head><body style="margin:0"><img id="photo" src="${PHOTO_2X1}" style="width:120px;height:120px;object-fit:cover;object-position:20% 30%;object-view-box:inset(10% 20% 10% 20%);display:block"></body></html>`,
+      { select: '#photo' },
+    )
+    await page.waitForSelector('[aria-label="Image fill"]')
+    await page.click('[aria-label="Image fill"]')
+    const edit = await page.waitForSelector('::-p-text(Edit crop)')
+    await edit!.click()
+    await page.waitForSelector('[data-crop-editor]')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-crop-editor]', { hidden: true })
+  }, 20_000)
+
   it('puts a cropped pasted image back over its whole shell when another sizing is picked', async () => {
     const shellHtml =
       '<!doctype html>\n<html style="width:100%;height:100%;margin:0;overflow:hidden"><head></head>' +
