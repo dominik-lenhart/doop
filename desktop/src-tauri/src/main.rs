@@ -278,9 +278,21 @@ impl MenuEntries {
 /// debugging on the port named by DOOP_CEF_DEBUG_PORT (chrome://inspect, or a
 /// CDP client), which is how the frames' renderer processes are inspected;
 /// release builds never listen.
+///
+/// On macOS the cookie key lives in a keychain item of Doop's own. Chromium's
+/// default item, "Chromium Safe Storage", is shared by every unbranded
+/// Chromium build: reading it asks the user for access to other apps' key,
+/// and denying that leaves Doop without a key, signed out on every restart.
 #[cfg(chromium)]
 fn chromium_runtime() -> tauri_runtime_cef::Cef {
     let mut cef = tauri_runtime_cef::Cef::default().persist_session_cookies(true);
+    #[cfg(target_os = "macos")]
+    {
+        cef = cef.with_settings(|settings| {
+            settings.keychain_service_name = "doop Safe Storage".into();
+            settings.keychain_account_name = "doop".into();
+        });
+    }
     if let Some(profile) = chromium_profile_dir() {
         cef = cef.root_cache_path(profile);
     }

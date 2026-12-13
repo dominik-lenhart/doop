@@ -24,11 +24,11 @@ name = "doop-desktop"
 path = "../src-tauri/src/main.rs"
 
 [build-dependencies]
-tauri-build = { version = "=3.0.0-alpha.4", features = [] }
+tauri-build = { version = "=3.0.0-alpha.5", features = [] }
 
 [dependencies]
-tauri = { version = "=3.0.0-alpha.6", features = [] }
-tauri-runtime-cef = "=3.0.0-alpha.7"
+tauri = { version = "=3.0.0-alpha.7", features = [] }
+tauri-runtime-cef = "=3.0.0-alpha.8"
 tauri-plugin-opener = "=3.0.0-alpha.3"
 tauri-plugin-deep-link = "=3.0.0-alpha.3"
 tauri-plugin-single-instance = { version = "=3.0.0-alpha.3", features = ["deep-link"] }
@@ -71,7 +71,7 @@ objc2-foundation = { version = "0.3", features = [
 ] }
 # the migrated cookies go straight to Chromium's cookie manager, with their
 # expiry; pinned to the version tauri-runtime-cef uses
-cef = "=154.5.0"
+cef = "=156.6.1"
 objc2-web-kit = { version = "0.3", features = [
   "WKHTTPCookieStore",
   "WKNavigation",
