@@ -32,7 +32,7 @@ RUN bun install --frozen-lockfile --production
 # ---- runtime ----
 # Node, not bun: the server runs on Node, and puppeteer-core, PGlite and ws
 # are exercised on Node in CI and in every dev session.
-FROM node:26.13.1-slim
+FROM node:26.15.1-slim
 WORKDIR /app
 
 # Chromium for get_frame_screenshot (puppeteer-core drives the system browser).
