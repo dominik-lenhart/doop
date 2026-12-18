@@ -19,17 +19,6 @@ jobs:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v4
-      - name: Reject vulnerable Node 26 pins (CVE-2026-143945)
-        shell: bash
-        run: |
-          # Read the Git tree so sparse checkouts cover all runtime images too.
-          pattern='(node:|NODE_VERSION=|node-version: *["\x27]?|^v?|"node": *">=?)(v?26)(?![0-9]|\.(?:1[6-9]|[2-9][0-9]|[1-9][0-9]{2,})\.[0-9]+\b|\.15\.[1-9][0-9]*\b)'
-          if git grep -nPi "$pattern" HEAD -- '*Dockerfile*' 'DOCKERFILE' '*package.json' '*.nvmrc' '*.node-version' '.github/workflows/*.yml' '.github/actions/*/action.yml'; then
-            echo 'Use Node 26.15.1 or later.'
-            exit 1
-          else
-            test "$?" = 1
-          fi
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       # Via env, never inlined into the script: a PR title is attacker-controlled text.
@@ -52,6 +41,16 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v4
+      - name: Reject vulnerable Node 26 pins (CVE-2026-143945)
+        shell: bash
+        run: |
+          pattern='(node:|NODE_VERSION=["\x27]?|node-version: *["\x27]?|^v?|"node": *"(?:>=?|[~^])? *)(v?26)(?![0-9]|\.(?:1[6-9]|[2-9][0-9]|[1-9][0-9]{2,})\.[0-9]+\b|\.15\.[1-9][0-9]*\b)'
+          if git grep -nPi "$pattern" HEAD -- '*Dockerfile*' 'DOCKERFILE' '*package.json' '*.nvmrc' '*.node-version' '.github/workflows/*.yml' '.github/actions/*/action.yml'; then
+            echo 'Use Node 26.15.1 or later.'
+            exit 1
+          else
+            test "$?" = 1
+          fi
       - uses: ./.github/actions/setup
       - run: bun run lint
       - run: bun run format:check
